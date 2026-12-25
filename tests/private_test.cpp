@@ -74,6 +74,8 @@ int main() {
     check(list.size() == 3 && list[0].name == "Many" && list[0].watchers == 300 && list[0].playable() && list[0].same("twitch", "many") && !list[0].same("kick", "many") && list[1].watchers == 2 && list[2].name == "Destiny" && !list[2].live && list[2].watchers == 40, "the most watched by chat first, Destiny last while offline");
     s.embeds(R"({"type":"dggApi:streamInfo","data":{"streams":{"kick":{"live":true,"viewers":5000,"status_text":"hi"}}}})");
     check(s.list()[0].name == "Destiny" && s.list()[0].viewers == 5000, "Destiny first while live");
+    s.embeds(R"({"type":"dggApi:streamInfo","data":{"streams":{"twitch":null,"youtube":{"live":true,"id":"abc","viewers":70,"status_text":"yo"},"kick":{"live":false}}}})");
+    check(s.list()[0].name == "Destiny" && s.list()[0].viewers == 70 && s.list()[0].site() == "YouTube" && s.list()[0].same("kick", "destiny"), "and while live on YouTube");
     for (const char* junk : {"", "{", "{\"type\":\"dggApi:embeds\"}", "{\"type\":\"dggApi:embeds\",\"data\":[null,1,{}]}", "{\"type\":\"dggApi:streamInfo\",\"data\":7}"}) s.embeds(junk);
     netStart("assets");
     std::string file;

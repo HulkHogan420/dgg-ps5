@@ -1,4 +1,4 @@
-// DGG for PS5: Destiny's stream and others from Kick and Twitch, with the live chat beside it.
+// DGG for PS5: Destiny's stream and others from Kick, Twitch, YouTube and linkers.ooo, with the live chat beside it.
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_main.h>
 #include <sys/stat.h>
@@ -505,7 +505,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.3 starting");
+    logLine("DGG 1.4 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -1111,7 +1111,7 @@ int main(int argc, char** argv) {
             }
             right = text.draw(stage, right, y, show.name.empty() ? "DGG" : show.name, 38, WHITE, true);
             if (show.live) {
-                std::string facts = grouped(show.viewers) + " watching on " + Channel::siteName(show.platform) + (show.height > 1 ? "   " + std::to_string(show.height) + "p" : "");
+                std::string facts = (show.viewers ? grouped(show.viewers) + " watching on " : std::string("On ")) + Channel::siteName(show.on) + (show.height > 1 ? "   " + std::to_string(show.height) + "p" : "");
                 text.draw(stage, right + 28, y + 11, facts, 26, QUIET);
             }
             text.draw(stage, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
@@ -1185,8 +1185,8 @@ int main(int argc, char** argv) {
                 text.draw(stage, tx + room - end, at + 12, from, 30, on ? BACK : c.watchers ? GOLD : QUIET, true);
                 text.draw(stage, tx, at + 12, text.fit(c.name, 32, room - end - 24, true), 32, on ? BACK : c.playable() ? WHITE : QUIET, true);
                 text.draw(stage, tx, at + 58, text.fit(c.title, 25, room), 25, on ? BACK : WHITE);
-                std::string site = Channel::siteName(c.platform);
-                std::string facts = !c.live ? "Offline" : (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
+                std::string site = c.site();
+                std::string facts = !c.live ? (c.platform == "youtube" ? "YouTube video, not live" : "Offline") : (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
                 text.draw(stage, tx, at + 98, facts, 23, on ? BACK : QUIET);
             }
             text.draw(stage, x + 36, y + tall - 54, "✕ Watch     ○ Close", 24, QUIET);

@@ -1,4 +1,5 @@
-// Picks a Twitch stream from the list, changes its size, and goes to Kick and back. Needs a live channel on each.
+// Goes from site to site: Twitch, Kick, YouTube and linkers.ooo. Needs something live on each;
+// DGG_STANDIN can stand in for linkers.ooo.
 #include <SDL2/SDL.h>
 #include <cstdio>
 #include "../src/net.h"
@@ -7,7 +8,7 @@
 static int bad;
 static void check(bool good, const char* what) { std::printf("%s  %s\n", good ? "ok " : "BAD", what); bad += !good; }
 int main(int c, char** v) {
-    if (c < 3) return std::printf("Usage: twitch_test live-twitch-channel live-kick-channel\n"), 2;
+    if (c < 5) return std::printf("Usage: sites_test twitch-channel kick-channel youtube-video linkers-channel\n"), 2;
     SDL_Init(SDL_INIT_AUDIO);
     netStart("assets");
     Player player;
@@ -40,15 +41,26 @@ int main(int c, char** v) {
     kick.id = kick.name = v[2];
     s.choose(kick);
     check(plays("kick") && view.channel == v[2], "Kick after Twitch");
-    s.embeds(std::string(R"({"type":"dggApi:embeds","data":[{"platform":"twitch","id":")") + v[1] + R"(","count":9,"mediaItem":{"metadata":{"displayName":"T","live":true}}},{"platform":"youtube","id":"abc","count":5}]})");
+    s.embeds(std::string(R"({"type":"dggApi:embeds","data":[{"platform":"twitch","id":")") + v[1] + R"(","count":9,"mediaItem":{"metadata":{"displayName":"T","live":true}}},{"platform":"rumble","id":"abc","count":5},{"platform":"linkers","id":")" + v[4] + R"(","count":4},{"platform":"youtube","id":")" + v[3] + R"(","count":3,"mediaItem":{"metadata":{"viewers":77,"live":true}}}]})");
     auto list = s.list();
-    Channel twitch, youtube;
-    for (const Channel& one : list) { if (one.platform == "twitch") twitch = one; if (one.platform == "youtube") youtube = one; }
-    s.choose(youtube);
+    Channel twitch, youtube, rumble, linkers;
+    for (const Channel& one : list) { if (one.platform == "twitch") twitch = one; if (one.platform == "youtube") youtube = one; if (one.platform == "rumble") rumble = one; if (one.platform == "linkers") linkers = one; }
+    s.choose(rumble);
     s.changed(known, view);
-    check(!youtube.playable() && view.channel == v[2], "YouTube is still not chosen");
+    check(!rumble.playable() && view.channel == v[2], "a site it can't play is not chosen");
     s.choose(twitch);
     check(plays("twitch") && view.channel == v[1], "Twitch from the list, after Kick");
+    s.quality(1080);
+    s.choose(youtube);
+    check(plays("youtube") && view.viewers == 77 && view.sizes.size() > 2 && !view.title.empty(), "YouTube, with the list's viewers");
+    s.quality(360);
+    check(plays("youtube") && view.height == 360, "in another size");
+    s.pause();
+    SDL_Delay(500);
+    s.restart();
+    check(plays("youtube"), "again after a pause");
+    s.choose(linkers);
+    check(plays("linkers") && view.on == "linkers" && view.viewers > 0, "linkers.ooo");
     s.stop();
     player.shutdown();
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);

@@ -36,6 +36,8 @@ static std::vector<Size> sizes(const std::string& list, const std::string& base)
 }
 
 std::string Channel::siteName(std::string platform) {
+    if (platform == "youtube") return "YouTube";
+    if (platform == "linkers") return "linkers.ooo";
     if (!platform.empty()) platform[0] = char(std::toupper(static_cast<unsigned char>(platform[0])));
     return platform;
 }
@@ -45,7 +47,10 @@ struct About {
     enum { Unreachable, Missing, Known } answer = Unreachable;
     bool live = false;
     std::string name, title;
+    /** Below 0 when the site doesn't say. */
     int viewers = 0;
+    /** What to tell instead of the usual words when it can't be played. */
+    std::string trouble;
     /** The address of the list of picture sizes. It can hold a key, so it's never logged. */
     std::string video;
 };
@@ -113,14 +118,108 @@ static About askTwitch(std::string channel, bool watch) {
     return about;
 }
 
+/** [video] is the part after "watch?v=". Only live ones have a list of sizes. */
+static About askYouTube(const std::string& video) {
+    About about;
+    about.viewers = -1;
+    std::string body;
+    long code = 0;
+    const std::string question = "{\"context\":{\"client\":{\"clientName\":\"ANDROID\",\"clientVersion\":\"20.10.38\",\"androidSdkVersion\":30,\"osName\":\"Android\",\"osVersion\":\"11\",\"hl\":\"en\"}},\"videoId\":" + Json::quote(video) + "}";
+    if (!httpPost("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", question, "Accept: application/json", body, &code)) {
+        logLine("YouTube answered %ld", code);
+        return about;
+    }
+    const Json json = Json::parse(body);
+    const Json& details = json["videoDetails"];
+    const std::string status = json["playabilityStatus"]["status"].str();
+    if (status.empty()) {
+        logLine("YouTube didn't understand the question");
+        return about;
+    }
+    about.answer = About::Known;
+    about.name = details["author"].str();
+    about.title = details["title"].str();
+    about.video = json["streamingData"]["hlsManifestUrl"].str();
+    about.live = status == "OK" && details["isLive"].yes();
+    if (about.live) return about;
+    logLine("YouTube says %s", status.c_str());
+    if (status == "LOGIN_REQUIRED" && json["playabilityStatus"]["reason"].str().find("bot") != std::string::npos) about.trouble = "YouTube is asking to prove you're not a bot. Trying again in a moment...";
+    else if (status == "LOGIN_REQUIRED") about.trouble = "YouTube wants a sign-in for this one, so it can't play here";
+    else if (status == "LIVE_STREAM_OFFLINE") about.trouble = "This YouTube stream is offline. It hasn't started yet, or it's over";
+    else if (status == "OK") about.trouble = "This is a YouTube video, not a live stream, so it can't play here";
+    else about.trouble = "YouTube says this one isn't available";
+    return about;
+}
+
+static About askLinkers(const std::string& channel) {
+    About about;
+    std::string body;
+    long code = 0;
+    if (!httpGet("https://linkers.ooo/streaming/api/v1/bootstrap?channel=" + escaped(channel), body, &code)) {
+        if (code == 404) about.answer = About::Missing;
+        else logLine("linkers.ooo answered %ld", code);
+        return about;
+    }
+    const Json json = Json::parse(body);
+    if (json.kind != Json::Object) return about;
+    const Json& now = json["channel"];
+    const std::string state = now["state"].str();
+    about.answer = About::Known;
+    about.name = now["name"].str();
+    about.title = now["title"].str();
+    about.viewers = int(now["viewerCount"].num());
+    about.video = now["playback"]["url"].str();
+    if (!about.video.empty() && about.video[0] == '/') about.video = (about.video.compare(0, 2, "//") == 0 ? "https:" : "https://linkers.ooo") + about.video;
+    about.live = !about.video.empty() && (state == "live" || state == "reconnecting");
+    if (!about.live && (state == "live" || state == "starting" || state == "reconnecting")) about.trouble = "The stream is starting...";
+    return about;
+}
+
 static About ask(const std::string& platform, const std::string& channel, bool watch) {
-    return platform == "twitch" ? askTwitch(channel, watch) : askKick(channel);
+    return platform == "twitch" ? askTwitch(channel, watch) : platform == "youtube" ? askYouTube(channel) : platform == "linkers" ? askLinkers(channel) : askKick(channel);
+}
+
+/** Looks for Destiny outside Kick. Changes [now], [on] and [channel] if he is live somewhere, or says where in [now.trouble]. */
+static void seekDestiny(About& now, std::string& on, std::string& channel) {
+    std::string body, only;
+    if (httpGet("https://www.destiny.gg/api/info/stream", body)) {
+        const Json info = Json::parse(body);
+        for (auto& [name, about] : info["data"]["streams"].object) {
+            if (!about["live"].yes() || name == "kick") continue;
+            const std::string id = name == "linkers" ? "destiny" : about["id"].str();
+            Channel there;
+            there.platform = name;
+            About found;
+            if (there.playable() && !id.empty()) found = ask(name, id, true);
+            if (found.answer == About::Known && found.live) {
+                if (found.viewers < 0) found.viewers = int(about["viewers"].num());
+                now = found;
+                on = name;
+                channel = id;
+                return;
+            }
+            only = "Live on " + Channel::siteName(name) + (there.playable() ? ", but it won't play right now. Trying again..." : ", which this version can't play yet");
+        }
+    }
+    // The site doesn't list this one, so ask there too.
+    const About linkers = askLinkers("destiny");
+    if (linkers.answer == About::Known && linkers.live) {
+        now = linkers;
+        on = "linkers";
+        channel = "destiny";
+        return;
+    }
+    if (!only.empty()) {
+        now.answer = About::Known;
+        now.live = false;
+        now.trouble = only;
+    }
 }
 
 void Streams::start(const std::string& first) {
-    bool twitch = first.compare(0, 7, "twitch/") == 0;
-    view.platform = twitch ? "twitch" : "kick";
-    view.channel = twitch ? first.substr(7) : first;
+    size_t slash = first.find('/');
+    view.on = view.platform = slash == std::string::npos ? "kick" : first.substr(0, slash);
+    view.channel = slash == std::string::npos ? first : first.substr(slash + 1);
     view.name = first == "destiny" ? "Destiny" : view.channel;
     view.status = "Connecting...";
     follower = std::thread([this] { follow(); });
@@ -175,7 +274,8 @@ void Streams::choose(const Channel& next) {
     if (!next.playable() || (next.same(view.platform, view.channel) && !held)) return;
     view = View();
     view.channel = next.id;
-    view.platform = next.platform;
+    view.platform = view.on = next.platform;
+    view.viewers = next.viewers;
     view.name = next.name;
     view.status = "Loading...";
     wake();
@@ -205,12 +305,21 @@ void Streams::pause() {
 void Streams::embeds(const std::string& text) {
     if (text.find(":streamInfo\"") != std::string::npos) {
         const Json json = Json::parse(text);
-        const Json& kick = json["data"]["streams"]["kick"];
+        const Json& sites = json["data"]["streams"];
+        std::string on = "kick";
+        // Kick first, the same way as the video is looked for.
+        if (!sites["kick"]["live"].yes()) for (auto& [name, about] : sites.object) if (about["live"].yes()) { on = name; break; }
+        const Json& now = sites[on.c_str()];
         std::lock_guard<std::mutex> hold(lock);
-        destiny.live = kick["live"].yes();
-        destiny.viewers = int(kick["viewers"].num());
-        destiny.title = destiny.live ? kick["status_text"].str() : "";
-        destiny.picture = destiny.live ? kick["preview"].str() : "";
+        destiny.on = on;
+        destiny.live = now["live"].yes();
+        destiny.viewers = int(now["viewers"].num());
+        destiny.title = destiny.live ? now["status_text"].str() : "";
+        destiny.picture = destiny.live ? now["preview"].str() : "";
+        if (view.live && view.platform == "kick" && view.channel == "destiny" && view.on == "youtube" && on == "youtube") {
+            view.viewers = destiny.viewers;
+            version++;
+        }
         listed++;
         return;
     }
@@ -238,15 +347,22 @@ void Streams::embeds(const std::string& text) {
     std::lock_guard<std::mutex> hold(lock);
     if (found.size() != channels.size()) logLine("Chat is watching %d other streams", int(found.size()));
     channels = found;
+    // YouTube's own answer has no count of who is watching now, so use the list's.
+    if (view.live && view.platform == "youtube") for (const Channel& c : channels) if (c.same("youtube", view.channel) && c.viewers != view.viewers) {
+        view.viewers = c.viewers;
+        version++;
+    }
     destiny.watchers = watching;
     listed++;
 }
 
 void Streams::follow() {
     int failures = 0;
-    // Twitch starts every new viewing with an ad, so another size or a pause goes on with the same one.
+    // Twitch starts every new viewing with an ad, and YouTube grows suspicious of many questions,
+    // so another size or a pause goes on with the same viewing.
     std::vector<Size> kept;
-    std::string keptFor;
+    std::string keptFor, keptOn, keptThere;
+    About keptAbout;
     while (!stopping) {
         std::string channel, platform;
         unsigned asked;
@@ -265,46 +381,55 @@ void Streams::follow() {
         };
 
         std::string body, list;
-        const std::string site = Channel::siteName(platform);
         const bool destinys = platform == "kick" && channel == "destiny";
         if (platform + "/" + channel != keptFor) kept.clear();
-        const About now = ask(platform, channel, kept.empty());
+        // What is really played, which can be elsewhere for Destiny.
+        std::string on = platform, there = channel;
+        About now;
+        if (!kept.empty() && keptOn == "youtube") {
+            now = keptAbout;
+            on = keptOn;
+            there = keptThere;
+        } else {
+            now = ask(platform, channel, kept.empty());
+            if (destinys && !now.live) seekDestiny(now, on, there);
+        }
+        const std::string site = Channel::siteName(on);
         if (now.answer != About::Known) {
             update((now.answer == About::Missing ? "There is no such channel on " + site : "Can't reach " + site + ". Trying again...").c_str());
             pause(std::min(30, 5 << std::min(failures++, 3)));
             continue;
         }
         const bool live = now.live;
-        std::string elsewhere;
-        if (!live && destinys && httpGet("https://www.destiny.gg/api/info/stream", body)) {
-            Json info = Json::parse(body);
-            for (auto& [name, about] : info["data"]["streams"].object) if (about["live"].yes() && name != "kick") elsewhere = name;
-        }
         {
             std::lock_guard<std::mutex> hold(lock);
             if (wish != asked) continue;
             view.live = live;
+            view.on = on;
             view.title = now.title;
-            view.viewers = now.viewers;
+            if (now.viewers >= 0) view.viewers = now.viewers;
             if (!destinys && !now.name.empty()) view.name = now.name;
             if (!live) {
                 view.height = 0;
                 view.sizes.clear();
-                view.status = elsewhere == "youtube" ? "Live on YouTube, which this version can't play yet" :
-                    !elsewhere.empty() ? "Live on " + Channel::siteName(elsewhere) + (elsewhere == "twitch" ? "" : ", which this version can't play yet") : view.name + " is offline";
+                view.status = now.trouble.empty() ? view.name + " is offline" : now.trouble;
             }
             version++;
         }
         if (!live) {
             kept.clear();
             failures = 0;
-            pause(30);
+            pause(on == "linkers" && !now.trouble.empty() ? 3 : 30);
             continue;
         }
 
         const std::string& master = now.video;
         std::vector<Size> all = kept;
-        if (all.empty() && master.compare(0, 8, "https://") == 0 && httpGet(master, list)) all = sizes(list, master);
+        if (all.empty() && master.compare(0, 8, "https://") == 0 && httpGet(master, list)) {
+            all = sizes(list, master);
+            // One size only: the list is the video itself.
+            if (all.empty() && list.find("#EXTINF:") != std::string::npos) all.push_back({1, master});
+        }
         const Size* best = nullptr;
         for (const Size& size : all) if (!best || best->height > most) best = &size;
         if (!best) {
@@ -313,8 +438,11 @@ void Streams::follow() {
             pause(std::min(30, 5 << std::min(failures++, 3)));
             continue;
         }
-        if (platform == "twitch") {
+        if (on == "twitch" || on == "youtube") {
             kept = all;
+            keptOn = on;
+            keptThere = there;
+            keptAbout = now;
             keptFor = platform + "/" + channel;
         }
         {
@@ -347,14 +475,14 @@ void Streams::follow() {
                 pause(std::min(20, 1 << std::min(failures, 5)));
                 break;
             }
-            if (std::chrono::steady_clock::now() - checked > std::chrono::seconds(60)) {
+            if (on != "youtube" && std::chrono::steady_clock::now() - checked > std::chrono::seconds(60)) {
                 checked = std::chrono::steady_clock::now();
-                const About fresh = ask(platform, channel, false);
+                const About fresh = ask(on, there, false);
                 if (fresh.answer != About::Known || !fresh.live) continue;
                 std::lock_guard<std::mutex> hold(lock);
                 if (wish != asked) break;
                 view.title = fresh.title;
-                view.viewers = fresh.viewers;
+                if (fresh.viewers >= 0) view.viewers = fresh.viewers;
                 version++;
             }
         }

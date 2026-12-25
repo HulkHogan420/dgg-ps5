@@ -1,3 +1,5 @@
+#include <sstream>
+#include <fstream>
 #include <atomic>
 #include <pthread.h>
 #include "net.h"
@@ -80,6 +82,20 @@ static bool load(const std::string& url, const std::string* json, const std::str
     struct Out { ~Out() { diagInside = false; } } out;
 #endif
     body.clear();
+#ifndef __PROSPERO__
+    // Tests can put files in place of some pages: "address-start=file address-start=file".
+    if (const char* given = std::getenv("DGG_STANDIN")) {
+        std::istringstream pairs(given);
+        for (std::string pair; pairs >> pair;) {
+            size_t cut = pair.rfind('=');
+            if (cut == std::string::npos || url.compare(0, cut, pair, 0, cut) != 0) continue;
+            std::ifstream file(pair.substr(cut + 1));
+            if (status) *status = file ? 200 : 404;
+            body.assign(std::istreambuf_iterator<char>(file), {});
+            return bool(file) || !body.empty();
+        }
+    }
+#endif
     long code = 0;
     CURL* curl = prepare(url);
     if (!curl) return false;

@@ -11,22 +11,25 @@ struct Channel {
     /** People from chat watching it here, and everyone watching it. */
     int watchers = 0, viewers = 0;
     bool live = true;
-    bool playable() const { return platform == "kick" || platform == "twitch"; }
+    /** Where it is live, if that isn't [platform]: Destiny is followed from site to site. */
+    std::string on;
+    bool playable() const { return platform == "kick" || platform == "twitch" || platform == "youtube" || platform == "linkers"; }
+    std::string site() const { return siteName(on.empty() ? platform : on); }
     bool same(const std::string& site, const std::string& channel) const { return platform == site && id == channel; }
-    /** "twitch" as people write it: "Twitch". */
+    /** "youtube" as people write it: "YouTube". */
     static std::string siteName(std::string platform);
 };
 
-/** Finds out who is live on Kick or Twitch, and keeps [Player] supplied with the right video address. */
+/** Finds out who is live on Kick, Twitch, YouTube or linkers.ooo, and keeps [Player] supplied with the right video address. */
 class Streams {
 public:
     explicit Streams(class Player& player) : player(player) {}
-    /** A Kick channel, or "twitch/name" for one on Twitch. */
+    /** A Kick channel, or one elsewhere: "twitch/name", "youtube/video", "linkers/name". */
     void start(const std::string& first);
     void stop();
 
     struct View {
-        std::string channel, platform = "kick", name, title, status;
+        std::string channel, platform = "kick", on = "kick", name, title, status;
         int viewers = 0, height = 0;
         /** The picture heights this stream comes in, biggest first. */
         std::vector<int> sizes;
