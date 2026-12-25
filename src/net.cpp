@@ -1,0 +1,227 @@
+#include "net.h"
+#include <curl/curl.h>
+#include <poll.h>
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <ctime>
+#include <mutex>
+#include <random>
+#include <thread>
+
+static FILE* logFile;
+static std::mutex logLock;
+static std::string certificates;
+
+void logOpen(const std::string& path) { logFile = std::fopen(path.c_str(), "w"); }
+
+void logLine(const char* format, ...) {
+    char text[600];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    char when[16];
+    std::time_t now = std::time(nullptr);
+    std::tm parts{};
+    localtime_r(&now, &parts);
+    std::strftime(when, sizeof when, "%H:%M:%S", &parts);
+    std::lock_guard<std::mutex> hold(logLock);
+    for (FILE* out : {stdout, logFile}) {
+        if (!out) continue;
+        std::fprintf(out, "%s  %s\n", when, text);
+        std::fflush(out);
+    }
+}
+
+void netStart(const std::string& assets) {
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+    certificates = assets + "/ca-bundle.crt";
+}
+
+void rest(int ms, const std::atomic<bool>& stop) {
+    for (; ms > 0 && !stop; ms -= 50) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+static CURL* prepare(const std::string& url) {
+    CURL* curl = curl_easy_init();
+    if (!curl) return nullptr;
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_CAINFO, certificates.c_str());
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
+    return curl;
+}
+
+static size_t collect(char* data, size_t size, size_t count, void* to) {
+    auto* body = static_cast<std::string*>(to);
+    if (body->size() + size * count > 16u << 20) return 0;
+    body->append(data, size * count);
+    return size * count;
+}
+
+bool httpGet(const std::string& url, std::string& body, long* status) {
+    body.clear();
+    long code = 0;
+    CURL* curl = prepare(url);
+    if (!curl) return false;
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "DGG-PS5/0.1");
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    CURLcode result = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
+    curl_easy_cleanup(curl);
+    if (status) *status = code;
+    if (result != CURLE_OK) logLine("Couldn't load a page: %s", curl_easy_strerror(result));
+    return result == CURLE_OK && code == 200;
+}
+
+// ---- Live connections -----------------------------------------------------------------------
+
+int Socket::read(char* into, int size, int waitMs) {
+    size_t got = 0;
+    CURLcode result = curl_easy_recv(curl, into, size_t(size), &got);
+    if (result == CURLE_OK) return got ? int(got) : -1;
+    if (result != CURLE_AGAIN) return -1;
+    curl_socket_t fd = CURL_SOCKET_BAD;
+    curl_easy_getinfo(curl, CURLINFO_ACTIVESOCKET, &fd);
+    if (fd == CURL_SOCKET_BAD) return -1;
+    pollfd wait{fd, POLLIN, 0};
+    poll(&wait, 1, waitMs);
+    return 0;
+}
+
+bool Socket::write(const std::string& data) {
+    size_t done = 0;
+    for (int tries = 0; done < data.size() && tries < 200;) {
+        size_t sent = 0;
+        CURLcode result = curl_easy_send(curl, data.data() + done, data.size() - done, &sent);
+        done += sent;
+        if (result == CURLE_AGAIN) {
+            tries++;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        } else if (result != CURLE_OK) {
+            return false;
+        }
+    }
+    return done == data.size();
+}
+
+static std::mt19937& dice() {
+    static thread_local std::mt19937 made{std::random_device{}()};
+    return made;
+}
+
+void Socket::frame(int kind, const std::string& data) {
+    std::string out(1, char(0x80 | kind));
+    if (data.size() < 126) out += char(0x80 | data.size());
+    else {
+        out += char(0x80 | 126);
+        out += char(data.size() >> 8 & 255);
+        out += char(data.size() & 255);
+    }
+    char mask[4];
+    for (char& m : mask) out += m = char(dice()());
+    for (size_t i = 0; i < data.size(); i++) out += char(data[i] ^ mask[i % 4]);
+    write(out);
+}
+
+bool Socket::connect(const std::string& host, const std::string& path, const std::atomic<bool>& stop) {
+    left.clear();
+    curl = prepare("https://" + host);
+    if (!curl) return false;
+    curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 1L);
+    CURLcode result = curl_easy_perform(curl);
+    if (result != CURLE_OK) {
+        logLine("Couldn't reach %s: %s", host.c_str(), curl_easy_strerror(result));
+        return false;
+    }
+    // 16 random bytes, written the way the rules ask for.
+    static const char letters[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string key;
+    for (int i = 0; i < 21; i++) key += letters[dice()() % 64];
+    key += "A==";
+    if (!write("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
+               "\r\nSec-WebSocket-Version: 13\r\nOrigin: https://www.destiny.gg\r\nUser-Agent: DGG-PS5/0.1\r\n\r\n")) return false;
+    char part[4096];
+    for (int waited = 0; waited < 20 && !stop;) {
+        int got = read(part, sizeof part, 500);
+        if (got < 0) return false;
+        if (!got) waited++;
+        left.append(part, size_t(got));
+        size_t end = left.find("\r\n\r\n");
+        if (end == std::string::npos) continue;
+        bool agreed = left.compare(0, 12, "HTTP/1.1 101") == 0;
+        if (!agreed) logLine("%s refused: %s", host.c_str(), left.substr(0, 30).c_str());
+        left.erase(0, end + 4);
+        return agreed;
+    }
+    return false;
+}
+
+void Socket::listen(const std::atomic<bool>& stop) {
+    std::string message;
+    std::string part(65536, 0);
+    int quiet = 0;
+    while (!stop) {
+        // Take apart every whole piece that has arrived.
+        while (left.size() >= 2) {
+            auto byte = [&](size_t i) { return (unsigned long long)(unsigned char)left[i]; };
+            int kind = int(byte(0) & 15);
+            bool last = byte(0) & 0x80, masked = byte(1) & 0x80;
+            unsigned long long size = byte(1) & 127;
+            size_t head = 2;
+            if (size == 126) {
+                if (left.size() < 4) break;
+                size = byte(2) << 8 | byte(3);
+                head = 4;
+            } else if (size == 127) {
+                if (left.size() < 10) break;
+                size = 0;
+                for (size_t i = 2; i < 10; i++) size = size << 8 | byte(i);
+                head = 10;
+            }
+            if (masked || size > 16u << 20 || message.size() > 32u << 20) return;
+            if (left.size() < head + size) break;
+            std::string data = left.substr(head, size_t(size));
+            left.erase(0, head + size_t(size));
+            if (kind == 8) return;
+            if (kind == 9) frame(10, data);
+            if (kind > 2) continue;
+            message += data;
+            if (last) {
+                onText(message);
+                message.clear();
+            }
+        }
+        int got = read(&part[0], int(part.size()), 500);
+        if (got < 0) return;
+        left.append(part, 0, size_t(got));
+        quiet = got ? 0 : quiet + 1;
+        // Nothing for 90 seconds, not even a check that we're here.
+        if (quiet > 180) return;
+    }
+}
+
+void Socket::run(const std::string& host, const std::string& path, const std::atomic<bool>& stop) {
+    int failures = 0;
+    while (!stop) {
+        auto began = std::chrono::steady_clock::now();
+        if (connect(host, path, stop)) {
+            if (onOpen) onOpen();
+            listen(stop);
+        }
+        if (curl) curl_easy_cleanup(curl);
+        curl = nullptr;
+        if (stop) return;
+        if (onClose) onClose();
+        failures = std::chrono::steady_clock::now() - began > std::chrono::seconds(30) ? 0 : std::min(failures + 1, 5);
+        int wait = 500 + int(dice()() % unsigned(1500 << failures));
+        logLine("%s disconnected, trying again in %d s", host.c_str(), wait / 1000);
+        rest(wait, stop);
+    }
+}
