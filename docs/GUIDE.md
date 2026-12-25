@@ -1,0 +1,83 @@
+# DGG for PS5: full guide
+
+[← Back to the main page](../README.md)
+
+- [Chat](#chat)
+- [Whispers](#whispers)
+- [Polls and pinned messages](#polls-and-pinned-messages)
+- [Emotes and settings](#emotes-and-settings)
+- [Chat on a phone or laptop](#chat-on-a-phone-or-laptop)
+- [The login key](#the-login-key)
+- [Building](#building)
+- [If something goes wrong](#if-something-goes-wrong)
+
+## Chat
+
+**R1** opens the keyboard. As you type a word, emotes and people in chat whose names start with those letters appear above the keys. Names have an @. Start the word with @ for names only.
+
+| Button | On the keyboard |
+|:---:|---|
+| **▲**, then **◀ ▶** and **✕** | Choose a suggestion and use it |
+| **R1** | Use the first suggestion straight away |
+| **○** | Close the keyboard |
+
+## Whispers
+
+Whispers work while DGG is open and are kept only in memory. Older ones, and any that come while DGG is closed, are on destiny.gg.
+
+- A pop-up shows only who wrote, not what, because other people may see the TV.
+- `/w name message` also sends a whisper.
+- Other commands that begin with `/` are not sent at all, so a private answer can't end up in chat.
+
+## Polls and pinned messages
+
+A running poll is shown at the top of chat. Open the menu with **L1** to vote.
+
+A long pinned message is cut short in chat. The menu shows all of it, and can hide it from chat until a new one is pinned.
+
+## Emotes and settings
+
+Emotes play for a moment, and again for as long as their message is chosen with **▲**. They can also be set to move all the time.
+
+That, the chat's side, width and text size, and the pop-ups are in the menu under **Chat settings**.
+
+## Chat on a phone or laptop
+
+The page you log in on is also a live chat with emotes.
+
+- A device needs the code once and is then remembered.
+- The page works whenever DGG is open. It answers only devices in the home, and only ones that were let in.
+- New devices can join only while the panel with the code is open.
+- **Log out** forgets the key and every device.
+
+## The login key
+
+The key is saved on the PS5 in a file called `login`, and the devices you let in are in `phone`. Both are in `/download0` or the app's folder.
+
+- Anyone who can reach the PS5's open FTP server can read the key.
+- The key crosses the home Wi-Fi without its own encryption.
+- Deleting the key on destiny.gg stops it working.
+- **Log out** on the keyboard deletes the file.
+
+## Building
+
+| Command | What it makes |
+|---|---|
+| `tools/build-tile.sh` | The home screen app, in `dist/PPSA93947` |
+| `tools/send.sh <PS5 address>` | Copies that app to `/data/homebrew` and checks the copy |
+| `tools/build.sh` | A version for the websrv launcher |
+| `tools/build.sh laptop` | A copy for testing on this computer |
+
+These need to be in folders beside this one:
+
+| Folder | What it is |
+|---|---|
+| `../ps5-toolkit` | The PS5 payload SDK, unpacked. `PS5_PAYLOAD_SDK` can point somewhere else |
+| `../ps5-template` | The packing tools from ps5-native-app-boilerplate (GPL-3.0) |
+| `../dav1d` | [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.5, which opens AVIF emotes (BSD licence, copyright VideoLAN and dav1d authors). `tools/build-dav1d.sh` builds it |
+
+The video library inside uses the GPL licence, so sharing the app means sharing its code too.
+
+## If something goes wrong
+
+The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
