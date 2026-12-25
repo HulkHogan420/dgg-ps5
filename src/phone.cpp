@@ -1,14 +1,19 @@
 #include "phone.h"
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <vector>
 #include "net.h"
+#include "page.h"
 
 static const int PORT = 8420;
 
@@ -46,22 +51,41 @@ Phone::View Phone::view() {
     return show;
 }
 
-void Phone::open() {
-    if (isOpen()) return;
+void Phone::start(const std::string& kept) {
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        secret = kept;
+    }
+    if (!kept.empty()) listen();
+}
+
+void Phone::panel(bool open) {
+    if (open) listen();
+    std::lock_guard<std::mutex> hold(lock);
+    show = View();
+    if (!open) return;
+    renew();
+    std::string address = ownAddress();
+    if (thread.joinable() && !address.empty()) show.address = address + ":" + std::to_string(PORT);
+}
+
+void Phone::forget() {
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        secret.clear();
+    }
+    if (onSecret) onSecret("");
+}
+
+void Phone::listen() {
+    if (thread.joinable()) return;
     int door = socket(AF_INET, SOCK_STREAM, 0), on = 1;
     sockaddr_in here{};
     here.sin_family = AF_INET;
     here.sin_port = htons(PORT);
     here.sin_addr.s_addr = htonl(INADDR_ANY);
     if (door >= 0) setsockopt(door, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
-    bool good = door >= 0 && bind(door, reinterpret_cast<sockaddr*>(&here), sizeof here) == 0 && listen(door, 4) == 0;
-    std::string address = ownAddress();
-    {
-        std::lock_guard<std::mutex> hold(lock);
-        renew();
-        show.address = good && !address.empty() ? address + ":" + std::to_string(PORT) : "";
-    }
-    if (!good) {
+    if (door < 0 || bind(door, reinterpret_cast<sockaddr*>(&here), sizeof here) || ::listen(door, 16) || fcntl(door, F_SETFL, O_NONBLOCK) < 0) {
         logLine("The phone page couldn't start");
         if (door >= 0) ::close(door);
         return;
@@ -70,56 +94,61 @@ void Phone::open() {
     thread = std::thread([this, door] { serve(door); });
 }
 
-void Phone::close() {
+void Phone::stop() {
     stopping = true;
     if (thread.joinable()) thread.join();
-    std::lock_guard<std::mutex> hold(lock);
-    show = View();
 }
 
-static bool ready(int file, short what, int ms) {
-    pollfd wait{file, what, 0};
-    return poll(&wait, 1, ms) > 0;
+/** How long a request is in all, or 0 while its first part is still arriving. */
+static size_t whole(const std::string& request) {
+    size_t head = request.find("\r\n\r\n");
+    if (head == std::string::npos) return 0;
+    size_t length = 0;
+    for (size_t at = request.find("\r\n"); at < head; at = request.find("\r\n", at + 2))
+        if (strncasecmp(request.c_str() + at + 2, "content-length:", 15) == 0) length = size_t(std::max(0, std::atoi(request.c_str() + at + 17)));
+    return head + 4 + std::min<size_t>(length, 1 << 20);
 }
 
 void Phone::serve(int door) {
+    // Browsers open several connections at once and leave some idle, so nobody may hold up the rest.
+    struct Visitor { int file; std::string in, out; size_t done; std::chrono::steady_clock::time_point until; };
+    std::vector<Visitor> visitors;
     while (!stopping) {
-        if (!ready(door, POLLIN, 150)) continue;
-        sockaddr_in who{};
-        socklen_t size = sizeof who;
-        int visitor = accept(door, reinterpret_cast<sockaddr*>(&who), &size);
-        if (visitor < 0) continue;
-        if (atHome(who)) {
-            std::string request;
-            auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
-            size_t need = 0;
-            while (!stopping && std::chrono::steady_clock::now() < end && request.size() < 16384) {
-                if (!ready(visitor, POLLIN, 100)) continue;
-                char part[2048];
-                ssize_t got = recv(visitor, part, sizeof part, 0);
-                if (got <= 0) break;
-                request.append(part, size_t(got));
-                size_t head = request.find("\r\n\r\n");
-                if (head == std::string::npos) continue;
-                if (!need) {
-                    size_t length = 0;
-                    for (size_t at = request.find("\r\n"); at < head; at = request.find("\r\n", at + 2))
-                        if (strncasecmp(request.c_str() + at + 2, "content-length:", 15) == 0) length = size_t(std::max(0, std::atoi(request.c_str() + at + 17)));
-                    need = head + 4 + std::min<size_t>(length, 16384);
+        std::vector<pollfd> wait{{door, short(visitors.size() < 32 ? POLLIN : 0), 0}};
+        for (const Visitor& v : visitors) wait.push_back({v.file, short(v.out.empty() ? POLLIN : POLLOUT), 0});
+        if (poll(wait.data(), wait.size(), 150) < 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        auto now = std::chrono::steady_clock::now();
+        for (size_t i = visitors.size(); i-- > 0;) {
+            Visitor& v = visitors[i];
+            bool over = now > v.until;
+            if (!over && wait[i + 1].revents) {
+                if (v.out.empty()) {
+                    char part[4096];
+                    ssize_t got = recv(v.file, part, sizeof part, 0);
+                    if (got == 0 || (got < 0 && errno != EAGAIN && errno != EINTR)) over = true;
+                    else if (got > 0) v.in.append(part, size_t(got));
+                    size_t need = whole(v.in);
+                    if (need > 16384 || v.in.size() > 16384) over = true;
+                    else if (need && v.in.size() >= need) v.out = answer(v.in);
+                } else {
+                    ssize_t sent = ::send(v.file, v.out.data() + v.done, v.out.size() - v.done, 0);
+                    if (sent > 0) v.done += size_t(sent);
+                    else if (errno != EAGAIN && errno != EINTR) over = true;
+                    if (v.done == v.out.size()) { shutdown(v.file, SHUT_WR); over = true; }
                 }
-                if (request.size() >= need) break;
             }
-            std::string reply = need && request.size() >= need ? answer(request) : "";
-            for (size_t done = 0; done < reply.size() && std::chrono::steady_clock::now() < end + std::chrono::seconds(2);) {
-                if (!ready(visitor, POLLOUT, 100)) continue;
-                ssize_t sent = ::send(visitor, reply.data() + done, reply.size() - done, 0);
-                if (sent <= 0) break;
-                done += size_t(sent);
-            }
+            if (over) { ::close(v.file); visitors.erase(visitors.begin() + long(i)); }
         }
-        shutdown(visitor, SHUT_WR);
-        ::close(visitor);
+        if (wait[0].revents & POLLIN) {
+            sockaddr_in who{};
+            socklen_t size = sizeof who;
+            int file = accept(door, reinterpret_cast<sockaddr*>(&who), &size);
+            if (file < 0) continue;
+            if (!atHome(who) || fcntl(file, F_SETFL, O_NONBLOCK) < 0) ::close(file);
+            else visitors.push_back({file, "", "", 0, now + std::chrono::seconds(10)});
+        }
     }
+    for (const Visitor& v : visitors) ::close(v.file);
     ::close(door);
 }
 
@@ -142,45 +171,80 @@ std::string Phone::field(const std::string& form, const std::string& name) {
     return "";
 }
 
+/** Whether the request carries the secret. Call while holding the lock. */
+bool Phone::known(const std::string& head) {
+    if (secret.empty()) return false;
+    for (size_t at = head.find("\r\n"); at != std::string::npos; at = head.find("\r\n", at + 2)) {
+        if (strncasecmp(head.c_str() + at + 2, "cookie:", 7)) continue;
+        std::string line = head.substr(at + 9, head.find("\r\n", at + 2) - at - 9);
+        size_t found = line.find("dgg_tv=");
+        if (found == std::string::npos || line.size() - found - 7 < secret.size()) return false;
+        // Takes equally long however much of a guess is right.
+        unsigned different = 0;
+        for (size_t i = 0; i < secret.size(); i++) different |= unsigned(line[found + 7 + i] ^ secret[i]);
+        return !different;
+    }
+    return false;
+}
+
 std::string Phone::answer(const std::string& request) {
-    bool sent = request.compare(0, 7, "POST / ") == 0, asked = request.compare(0, 6, "GET / ") == 0;
-    std::string form = sent ? request.substr(std::min(request.find("\r\n\r\n") + 4, request.size())) : "";
-    std::string code, note;
-    bool good = false;
-    if (sent) {
-        std::string given = field(form, "code");
-        std::lock_guard<std::mutex> hold(lock);
-        good = !show.code.empty() && given == show.code;
-        if (good) { code = show.code; wrong = 0; }
-        else {
-            note = "That's not the code on the TV.";
+    size_t end = request.find("\r\n\r\n"), space = request.find(' ');
+    if (end == std::string::npos || space == std::string::npos) return "";
+    std::string head = request.substr(0, end), form = request.substr(end + 4), method = head.substr(0, space);
+    std::string path = head.substr(space + 1, head.find_first_of(" \r", space + 1) - space - 1), query;
+    size_t mark = path.find('?');
+    if (mark != std::string::npos) { query = path.substr(mark + 1); path.erase(mark); }
+
+    auto reply = [](const char* status, const char* kind, const std::string& body, const std::string& extra = "") {
+        return std::string("HTTP/1.1 ") + status + "\r\nContent-Type: " + kind + "; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) +
+            "\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\n"
+            "Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' https://cdn.destiny.gg; "
+            "img-src https://cdn.destiny.gg; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n" + extra + "\r\n" + body;
+    };
+    const char* plain = "text/plain";
+    if (method == "GET") {
+        if (path == "/") return reply("200 OK", "text/html", PAGE_HTML);
+        if (path == "/app.css") return reply("200 OK", "text/css", PAGE_CSS);
+        if (path == "/app.js") return reply("200 OK", "text/javascript", PAGE_JS);
+    }
+    // Another website can't add this without the browser asking us first, which we never allow.
+    bool ours = head.find("\r\nX-DGG: 1") != std::string::npos || head.find("\r\nx-dgg: 1") != std::string::npos;
+    if (method == "POST" && !ours) return reply("403 Forbidden", plain, "Not here");
+    if (method == "POST" && path == "/pair") {
+        std::string given = field(form, "code"), fresh;
+        std::unique_lock<std::mutex> hold(lock);
+        if (show.code.empty()) return reply("403 Forbidden", plain, "First open the code on the TV: press R1.");
+        if (given != show.code) {
             // Nobody gets to try them all.
-            if (++wrong >= 5) { renew(); note = "Too many tries. There's a new code on the TV."; }
+            if (++wrong < 5) return reply("403 Forbidden", plain, "That's not the code on the TV.");
+            renew();
+            return reply("403 Forbidden", plain, "Too many tries. There's a new code on the TV.");
         }
+        wrong = 0;
+        show.joined = true;
+        if (secret.empty()) {
+            std::random_device dice;
+            for (int i = 0; i < 32; i++) fresh += "0123456789abcdef"[dice() % 16];
+            secret = fresh;
+        }
+        std::string cookie = "Set-Cookie: dgg_tv=" + secret + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000\r\n";
+        hold.unlock();
+        if (!fresh.empty() && onSecret) onSecret(fresh);
+        return reply("200 OK", plain, "ok", cookie);
     }
-    if (good) {
-        std::string key = field(form, "key"), text = field(form, "text");
-        auto trim = [](std::string& s) {
-            while (!s.empty() && std::strchr(" \t\r\n", s.back())) s.pop_back();
-            s.erase(0, std::min(s.find_first_not_of(" \t\r\n"), s.size()));
-        };
-        trim(key);
-        trim(text);
-        if (!key.empty() && onKey) note = onKey(key);
-        else if (!text.empty() && onSay) note = onSay(text);
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        if (!known(head)) return reply("401 Unauthorized", plain, "Type the code from the TV first.");
     }
-    std::string page = "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>DGG on PS5</title><style>"
-        "body{background:#0b0d12;color:#e9edf5;font:18px system-ui;margin:0 auto;padding:24px;max-width:480px}"
-        "input,textarea,button{box-sizing:border-box;width:100%;font:inherit;padding:14px;margin:8px 0;border-radius:12px;border:1px solid #2f3747;background:#171b25;color:inherit}"
-        "button{background:#5cb0ff;color:#0b0d12;font-weight:700;border:0}p{color:#98a2b6}b{color:#f2c14e}</style><h1>DGG on PS5</h1>";
-    if (!note.empty()) page += "<p><b>" + note + "</b></p>";
-    std::string hidden = "<input type=hidden name=code value=" + code + ">";
-    if (!good) page += "<form method=post><p>Type the code shown on your TV.</p><input name=code inputmode=numeric autocomplete=off maxlength=6 autofocus><button>Continue</button></form>";
-    else page += "<form method=post>" + hidden + "<p>Write in chat</p><textarea name=text rows=3 maxlength=512></textarea><button>Send to chat</button></form>"
-        "<form method=post>" + hidden + "<p>Log in: paste a login key from the Developer page of your destiny.gg profile.</p>"
-        "<input name=key type=password autocomplete=off autocapitalize=off><button>Log in on the PS5</button></form>";
-    if (!sent && !asked) page = "Not here";
-    return std::string("HTTP/1.1 ") + (sent || asked ? "200 OK" : "404 Not Found") + "\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: " + std::to_string(page.size()) +
-        "\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\n"
-        "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\n\r\n" + page;
+    if (method == "GET" && path == "/chat" && onChat) return reply("200 OK", "application/json", onChat(field(query, "run"), unsigned(std::strtoul(field(query, "after").c_str(), nullptr, 10))));
+    if (method == "GET" && path == "/emotes" && onEmotes) return reply("200 OK", "application/json", onEmotes());
+    if (method == "POST" && (path == "/say" || path == "/key")) {
+        std::string text = field(form, path == "/say" ? "text" : "key");
+        while (!text.empty() && std::strchr(" \t\r\n", text.back())) text.pop_back();
+        text.erase(0, std::min(text.find_first_not_of(" \t\r\n"), text.size()));
+        auto& act = path == "/say" ? onSay : onKey;
+        std::string trouble = text.empty() || !act ? "There's nothing written." : act(text);
+        return trouble.empty() ? reply("200 OK", plain, "ok") : reply("409 Conflict", plain, trouble);
+    }
+    return reply("404 Not Found", plain, "Not here");
 }

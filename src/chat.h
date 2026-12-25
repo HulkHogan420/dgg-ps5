@@ -15,6 +15,10 @@ struct Message {
     bool action = false, green = false, subscriber = false, moderator = false;
     /** How many people said exactly this in a row. */
     int combo = 1;
+    std::vector<std::string> features;
+    double when = 0;
+    /** The same message keeps its number when it changes, and [change] tells when it last did. */
+    unsigned id = 0, change = 0;
 };
 
 /** DGG chat. Read only until [login] is given a key. */
@@ -32,7 +36,7 @@ public:
         std::string me;
         enum Login { Out, Checking, In, Refused } login = Out;
         /** What chat said about our last message, or empty. */
-        std::string trouble;
+        std::string trouble, said;
     };
     /** Gives what to show if it changed since [version]. */
     bool changed(unsigned& version, View& view);
@@ -43,6 +47,9 @@ public:
     static bool plausible(const std::string& key);
     /** Sends a message as the user. False if it can't be sent now. */
     bool say(const std::string& text);
+
+    /** Everything that changed after change number [after], for the page. All of it if [run] isn't ours. */
+    std::string since(const std::string& run, unsigned after);
 
     /** For tests too. */
     void line(const std::string& line);
@@ -60,7 +67,9 @@ private:
     std::deque<std::string> seenOrder;
     bool connected = false;
     unsigned version = 1;
-    std::string key, me, trouble;
+    std::string key, me, trouble, said, run;
+    unsigned lastId = 0, lastChange = 0;
+    double clock = 0;
     View::Login state = View::Out;
     std::vector<std::string> outgoing;
     bool renew = false;

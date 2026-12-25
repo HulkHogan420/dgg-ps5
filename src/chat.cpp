@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <random>
 #include "json.h"
 #include "net.h"
 
@@ -83,9 +84,33 @@ bool Chat::say(const std::string& text) {
     std::lock_guard<std::mutex> hold(lock);
     if (!connected || me.empty() || text.empty() || outgoing.size() > 4) return false;
     trouble.clear();
+    said = text;
     version++;
     outgoing.push_back("MSG {\"data\":" + Json::quote(text) + "}");
     return true;
+}
+
+std::string Chat::since(const std::string& known, unsigned after) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (run.empty()) run = std::to_string(std::random_device{}());
+    if (known != run) after = 0;
+    auto yes = [](bool b) { return b ? "true" : "false"; };
+    std::string out = "{\"run\":\"" + run + "\",\"rev\":" + std::to_string(lastChange) + ",\"connected\":" + yes(connected) + ",\"people\":" + std::to_string(people.size()) +
+        ",\"me\":" + Json::quote(me) + ",\"login\":" + std::to_string(int(state)) + ",\"trouble\":" + Json::quote(trouble) + ",\"said\":" + Json::quote(said) + ",\"pinned\":";
+    out += pinned ? "{\"n\":" + Json::quote(pinned->nick) + ",\"t\":" + Json::quote(pinned->text) + "}" : "null";
+    out += ",\"messages\":[";
+    bool first = true;
+    for (const auto& m : messages) {
+        if (m->change <= after) continue;
+        char when[32];
+        std::snprintf(when, sizeof when, "%.0f", m->when);
+        out += std::string(first ? "" : ",") + "{\"id\":" + std::to_string(m->id) + ",\"k\":" + std::to_string(int(m->kind)) + ",\"n\":" + Json::quote(m->nick) + ",\"t\":" + Json::quote(m->text) +
+            ",\"a\":" + yes(m->action) + ",\"g\":" + yes(m->green) + ",\"s\":" + yes(m->subscriber) + ",\"m\":" + yes(m->moderator) + ",\"c\":" + std::to_string(m->combo) + ",\"w\":" + when + ",\"f\":[";
+        for (size_t i = 0; i < m->features.size(); i++) out += (i ? "," : "") + Json::quote(m->features[i]);
+        out += "]}";
+        first = false;
+    }
+    return out + "]}";
 }
 
 void Chat::stop() {
@@ -104,6 +129,7 @@ bool Chat::changed(unsigned& known, View& view) {
     view.me = me;
     view.login = state;
     view.trouble = trouble;
+    view.said = said;
     return true;
 }
 
@@ -120,14 +146,19 @@ void Chat::line(const std::string& text) {
 }
 
 void Chat::add(Message message) {
+    message.when = clock;
+    message.id = 0;
     // The same words by several people in a row, usually an emote, become one line with a count.
     if (message.kind == Message::Said && !messages.empty()) {
         const Message& last = *messages.back();
         if (last.kind == Message::Said && last.text == message.text && message.text.find(' ') == std::string::npos) {
             message.combo = last.combo + 1;
+            message.id = last.id;
             messages.pop_back();
         }
     }
+    if (!message.id) message.id = ++lastId;
+    message.change = ++lastChange;
     messages.push_back(std::make_shared<Message>(std::move(message)));
     if (messages.size() > 300) messages.pop_front();
 }
@@ -139,6 +170,7 @@ void Chat::hide(const std::string& nick) {
         gone.text = "<message removed>";
         gone.green = gone.action = false;
         gone.combo = 1;
+        gone.change = ++lastChange;
         old = std::make_shared<Message>(gone);
     }
 }
@@ -205,6 +237,7 @@ void Chat::event(const std::string& name, const std::string& data) {
         return;
     }
     if (json.kind != Json::Object) return;
+    clock = json["timestamp"].num();
 
     // After reconnecting, chat sends recent messages again.
     char when[32];
@@ -226,6 +259,7 @@ void Chat::event(const std::string& name, const std::string& data) {
         m.action = text.compare(0, 4, "/me ") == 0;
         m.text = m.action ? text.substr(4) : text;
         const Json& features = json["features"];
+        for (const Json& f : features.list) if (m.features.size() < 40) m.features.push_back(f.str());
         m.subscriber = json["subscription"]["tier"].num() > 0 || contains(features, "subscriber");
         m.moderator = contains(features, "admin") || contains(features, "moderator") || contains(json["roles"], "ADMIN") || contains(json["roles"], "MODERATOR");
         m.green = !m.text.empty() && m.text[0] == '>' && (m.subscriber || m.moderator);

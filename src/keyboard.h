@@ -93,7 +93,7 @@ private:
             for (const char* p = row; *p; p++) all.back().push_back({std::string(1, *p), Write, 1});
         }
         all.push_back({{"Shift", Shift, 1.5f}, {signs ? "abc" : "#+=", Signs, 1.5f}, {"Space", Space, 3.5f}, {"Delete", Delete, 1.5f}, {"Send", Send, 2}});
-        all.push_back({{"Type on my phone", UsePhone, 5}, {"Log out", LogOut, 5}});
+        all.push_back({{"Chat on my phone or laptop", UsePhone, 5}, {"Log out", LogOut, 5}});
         return all;
     }
     int row = 1, column = 0;

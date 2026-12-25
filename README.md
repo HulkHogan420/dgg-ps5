@@ -1,6 +1,6 @@
 # DGG for PS5
 
-Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.2.
+Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.3.
 
 ## Buttons
 | Button | What it does |
@@ -16,9 +16,11 @@ Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Ver
 | Options, twice | Close |
 
 ## Logging in
-R1 shows an address and a code. Open the address on a phone on the same Wi-Fi, type the code, and paste a login key made on the Developer page of your destiny.gg profile. The page only runs while that panel is open.
+R1 shows an address and a code. Open the address on a phone on the same Wi-Fi, type the code, and paste a login key made on the Developer page of your destiny.gg profile. 
 
-The key is saved on the PS5 in a file called `login`, in `/download0` or the app's folder, so anyone who can reach the PS5's open FTP server can read it. It also crosses the home Wi-Fi without its own encryption. Deleting the key on destiny.gg stops it working. "Log out" on the keyboard deletes the file.
+That page is also a live chat with emotes. A device needs the code once and is then remembered. The page answers whenever DGG is open, only to devices in the home, and only to ones that were let in. New devices can join only while the panel is open. "Log out" forgets the key and every device.
+
+The key is saved on the PS5 in a file called `login` (let-in devices are in `phone`), in `/download0` or the app's folder, so anyone who can reach the PS5's open FTP server can read it. It also crosses the home Wi-Fi without its own encryption. Deleting the key on destiny.gg stops it working. "Log out" on the keyboard deletes the file.
 
 ## Putting it on the PS5
 With the PS5's FTP server and ShadowMount running:
@@ -29,7 +31,7 @@ With the PS5's FTP server and ShadowMount running:
 The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
 
 ## Can't do yet
-YouTube-only streams, emotes as pictures, votes and whispers.
+YouTube-only streams, emotes as pictures on the TV, votes and whispers.
 
 ## Building
 `tools/build-tile.sh` makes the tile app, using the packing tools from ps5-native-app-boilerplate (GPL-3.0) in `../ps5-template`. `tools/build.sh` makes a version for the websrv launcher. `tools/build.sh laptop` makes a copy for testing on this computer.

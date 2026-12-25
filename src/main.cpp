@@ -3,11 +3,14 @@
 #include <SDL2/SDL_main.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <atomic>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <thread>
 #include "chat.h"
+#include "json.h"
 #include "keyboard.h"
 #include "net.h"
 #include "phone.h"
@@ -216,17 +219,19 @@ static bool there(const std::string& path) {
     return stat(path.c_str(), &about) == 0;
 }
 
-/** Where the login key is kept, so the user logs in once. */
-static std::vector<std::string> keyPlaces(const std::string& folder) {
+// ---- What is remembered ---------------------------------------------------------------------
+
+/** Where the login key and the secret of let-in devices are kept: two files, "login" and "phone". */
+static std::vector<std::string> places(const std::string& folder, const char* name) {
 #ifdef TILE
-    return {"/download0/login", folder + "/login"};
+    return {std::string("/download0/") + name, folder + "/" + name};
 #else
-    return {folder + "/login"};
+    return {folder + "/" + name};
 #endif
 }
 
-static std::string readKey(const std::string& folder) {
-    for (const std::string& place : keyPlaces(folder)) if (FILE* f = std::fopen(place.c_str(), "r")) {
+static std::string recall(const std::string& folder, const char* name) {
+    for (const std::string& place : places(folder, name)) if (FILE* f = std::fopen(place.c_str(), "r")) {
         char text[200] = "";
         size_t got = std::fread(text, 1, sizeof text - 1, f);
         std::fclose(f);
@@ -235,22 +240,33 @@ static std::string readKey(const std::string& folder) {
     return "";
 }
 
-static void forgetKey(const std::string& folder) {
-    for (const std::string& place : keyPlaces(folder)) std::remove(place.c_str());
-}
-
-static bool keepKey(const std::string& folder, const std::string& key) {
-    forgetKey(folder);
-    for (const std::string& place : keyPlaces(folder)) {
+/** Nothing to keep means forgetting it. */
+static bool keep(const std::string& folder, const char* name, const std::string& value) {
+    for (const std::string& place : places(folder, name)) std::remove(place.c_str());
+    if (value.empty()) return true;
+    for (const std::string& place : places(folder, name)) {
         FILE* f = std::fopen(place.c_str(), "w");
         if (!f) continue;
         chmod(place.c_str(), 0600);
-        bool good = std::fwrite(key.data(), 1, key.size(), f) == key.size();
+        bool good = std::fwrite(value.data(), 1, value.size(), f) == value.size();
         good = std::fclose(f) == 0 && good;
-        if (good && readKey(folder) == key) return true;
+        if (good && recall(folder, name) == value) return true;
         std::remove(place.c_str());
     }
     return false;
+}
+
+/** The names of DGG's emotes and the colours of names, for the page. Empty lists if they can't be had. */
+static std::string pageAssets() {
+    std::string body, names, colours;
+    if (httpGet("https://cdn.destiny.gg/emotes/emotes.json", body))
+        for (const Json& e : Json::parse(body).list) if (!e["prefix"].str().empty()) names += (names.empty() ? "" : ",") + Json::quote(e["prefix"].str());
+    if (httpGet("https://cdn.destiny.gg/flairs/flairs.json", body)) {
+        Json flairs = Json::parse(body);
+        std::stable_sort(flairs.list.begin(), flairs.list.end(), [](const Json& a, const Json& b) { return a["priority"].num() < b["priority"].num(); });
+        for (const Json& f : flairs.list) if (f["color"].str().size() == 7) colours += (colours.empty() ? "[" : ",[") + Json::quote(f["name"].str()) + "," + Json::quote(f["color"].str()) + "]";
+    }
+    return "{\"emotes\":[" + names + "],\"colours\":[" + colours + "]}";
 }
 
 #ifndef __PROSPERO__
@@ -321,7 +337,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.2 starting");
+    logLine("DGG 0.3 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -384,7 +400,7 @@ int main(int argc, char** argv) {
     STEP("player");
     player.start(assets);
     STEP("chat");
-    std::string savedKey = readKey(folder);
+    std::string savedKey = recall(folder, "login");
     if (!savedKey.empty()) chat.login(savedKey);
     chat.start();
     Phone phone;
@@ -395,11 +411,25 @@ int main(int argc, char** argv) {
         std::lock_guard<std::mutex> hold(freshLock);
         freshKey = key;
         chat.login(key);
-        return "Got it. Your TV shows whether DGG accepted the key.";
+        return "";
     };
     phone.onSay = [&](const std::string& words) -> std::string {
-        return chat.say(words) ? "Sent. It appears in the chat on your TV." : "Not sent. Log in first, and check that the TV says chat is connected.";
+        return chat.say(words) ? "" : "Not sent. DGG isn't connected to chat right now.";
     };
+    phone.onChat = [&](const std::string& run, unsigned after) { return chat.since(run, after); };
+    std::mutex assetsLock;
+    std::string forPage = "{\"emotes\":[],\"colours\":[]}";
+    phone.onEmotes = [&] { std::lock_guard<std::mutex> hold(assetsLock); return forPage; };
+    phone.onSecret = [&](const std::string& secret) { if (!keep(folder, "phone", secret)) logLine("Couldn't remember the phone"); };
+    phone.start(recall(folder, "phone"));
+    std::atomic<bool> closing{false};
+    std::thread assetLoader([&] {
+        while (!closing) {
+            std::string got = pageAssets();
+            if (got.find("[]") == std::string::npos) { std::lock_guard<std::mutex> hold(assetsLock); forPage = got; return; }
+            rest(30000, closing);
+        }
+    });
     STEP("streams");
     streams.start(channel ? channel : DGG_CHANNEL);
 
@@ -422,8 +452,8 @@ int main(int argc, char** argv) {
 
     auto tell = [&](const std::string& words) { notice = words; noticeUntil = SDL_GetTicks() + 5000; again = true; };
     auto showPanel = [&](Panel next) {
+        if ((next == PHONE) != (panel == PHONE)) phone.panel(next == PHONE);
         panel = next;
-        if (next == PHONE) phone.open(); else phone.close();
         if (next == WRITING && !chatOn) { chatOn = true; player.space(W - SIDE, (W - SIDE) * 9 / 16); columnAgain = true; }
     };
 
@@ -464,7 +494,8 @@ int main(int argc, char** argv) {
                             keyboard.sure = false;
                             keyboard.words.clear();
                             sentLast.clear();
-                            forgetKey(folder);
+                            keep(folder, "login", "");
+                            phone.forget();
                             chat.login("");
                             showPanel(NOTHING);
                             tell("Logged out");
@@ -575,7 +606,7 @@ int main(int argc, char** argv) {
             if (!freshChat.trouble.empty() && freshChat.trouble != notice) {
                 tell(freshChat.trouble);
                 // Gives the words back, so they needn't be written again.
-                if (keyboard.words.empty()) keyboard.words = sentLast;
+                if (keyboard.words.empty() && sentLast == freshChat.said) keyboard.words = sentLast;
             }
             me = freshChat.me;
             chatReady = freshChat.connected;
@@ -585,7 +616,7 @@ int main(int argc, char** argv) {
                 if (login == Chat::View::In || login == Chat::View::Refused) { std::lock_guard<std::mutex> hold(freshLock); key.swap(freshKey); }
                 if (login == Chat::View::In) {
                     logLine("Logged in to chat");
-                    bool kept = key.empty() || keepKey(folder, key);
+                    bool kept = key.empty() || keep(folder, "login", key);
                     tell("Logged in as " + me + (kept ? "" : ", but only until DGG closes: the key couldn't be saved"));
                 } else if (login == Chat::View::Refused) {
                     logLine("Chat didn't accept the login key");
@@ -694,18 +725,18 @@ int main(int argc, char** argv) {
             bool in = login == Chat::View::In;
             int x = (wide - 1080) / 2, y = 150;
             canvas.rounded(x, y, 1080, 640, 24, BAR);
-            text.draw(canvas, x + 48, y + 36, in ? "Type on your phone" : "Log in to chat", 42, WHITE, true);
+            text.draw(canvas, x + 48, y + 36, in ? "Chat on your phone or laptop" : "Log in to chat", 42, WHITE, true);
             if (page.address.empty()) text.draw(canvas, x + 48, y + 130, "The page for your phone couldn't start. Close this and try again.", 28, WHITE);
             else {
-                text.draw(canvas, x + 48, y + 116, "1   On a phone on the same Wi-Fi, open this in the browser:", 28, QUIET);
+                text.draw(canvas, x + 48, y + 116, "1   On a phone or laptop on the same Wi-Fi, open this in the browser:", 28, QUIET);
                 text.draw(canvas, x + 92, y + 158, "http://" + page.address, 44, ACCENT, true);
                 text.draw(canvas, x + 48, y + 242, "2   Type this code there:", 28, QUIET);
                 text.draw(canvas, x + 92, y + 284, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
-                text.draw(canvas, x + 48, y + 376, in ? "3   Write your message and send it" : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
-                if (!in) text.draw(canvas, x + 92, y + 416, "Paste it into the page on your phone.", 28, QUIET);
+                text.draw(canvas, x + 48, y + 376, in ? "3   Live chat opens there. It keeps working after you close this." : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
+                if (!in) text.draw(canvas, x + 92, y + 416, "Paste it into the page that opened.", 28, QUIET);
             }
-            std::string state = in ? "Logged in as " + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
-                chatReady ? "Waiting for your phone..." : "Connecting to chat...";
+            std::string state = in ? (page.joined ? "Connected. " : "") + std::string("Logged in as ") + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
+                chatReady ? (page.joined ? "Connected. Waiting for your key..." : "Waiting for your phone or laptop...") : "Connecting to chat...";
             text.draw(canvas, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
             text.draw(canvas, x + 48, y + 572, "○ Close", 24, QUIET);
         }
@@ -734,7 +765,9 @@ int main(int argc, char** argv) {
 #endif
     }
     logLine("Closing: %d pictures shown, %d skipped, sound level %.2f", player.shown.load(), player.dropped.load(), player.soundLevel());
-    phone.close();
+    closing = true;
+    phone.stop();
+    if (assetLoader.joinable()) assetLoader.join();
     streams.stop();
     chat.stop();
     last = nullptr;
