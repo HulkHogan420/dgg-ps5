@@ -400,9 +400,11 @@ bool Emotes::load() {
         for (const Json& f : read.list) if (f["color"].str().size() == 7) colours += (colours.empty() ? "[" : ",[") + Json::quote(f["name"].str()) + "," + Json::quote(f["color"].str()) + "]";
     }
     std::lock_guard<std::mutex> hold(lock);
+    order.clear();
     for (const Emote& e : list) {
         names += (names.empty() ? "" : ",") + Json::quote(e.name);
         all[e.name].emote = e;
+        order.push_back(e.name);
     }
     forPage = "{\"emotes\":[" + names + "],\"colours\":[" + colours + "]}";
     logLine("%d emotes", int(all.size()));
@@ -445,6 +447,27 @@ const Emote* Emotes::find(const std::string& word) {
     std::lock_guard<std::mutex> hold(lock);
     auto found = all.find(word);
     return found == all.end() || found->second.state == Broken ? nullptr : &found->second.emote;
+}
+
+std::vector<std::string> Emotes::startingWith(const std::string& start, size_t most) {
+    std::vector<std::string> found;
+    if (start.size() < 2 || most == 0) return found;
+    auto lower = [](char c) { return char(std::tolower((unsigned char)c)); };
+    std::string wanted = start;
+    for (char& c : wanted) c = lower(c);
+    std::lock_guard<std::mutex> hold(lock);
+    for (const std::string& name : order) {
+        if (name == start || name.size() < wanted.size()) continue;
+        auto entry = all.find(name);
+        if (entry == all.end() || entry->second.state == Broken) continue;
+        bool same = true;
+        for (size_t i = 0; i < wanted.size(); i++) if (lower(name[i]) != wanted[i]) { same = false; break; }
+        if (same) {
+            found.push_back(name);
+            if (found.size() == most) break;
+        }
+    }
+    return found;
 }
 
 std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote) {

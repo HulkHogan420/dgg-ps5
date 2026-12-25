@@ -361,7 +361,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.4 starting");
+    logLine("DGG 0.5 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -464,13 +464,16 @@ int main(int argc, char** argv) {
     bool chatReady = false;
     Chat::View::Login login = Chat::View::Out;
     Uint32 noticeUntil = 0, columnDrawn = 0;
-    unsigned emotesDrawn = 0;
+    unsigned emotesDrawn = 0, offeredEmotes = 0;
+    std::string offeredFor;
     const Uint32 began = SDL_GetTicks();
 
     auto tell = [&](const std::string& words) { notice = words; noticeUntil = SDL_GetTicks() + 5000; again = true; };
     auto showPanel = [&](Panel next) {
         if ((next == PHONE) != (panel == PHONE)) phone.panel(next == PHONE);
         panel = next;
+        if (next == WRITING) offeredFor = "\x01";
+        else if (!offeredFor.empty()) { offeredFor.clear(); keyboard.offer({}); }
         if (next == WRITING && !chatOn) { chatOn = true; player.space(W - SIDE, (W - SIDE) * 9 / 16); columnAgain = true; }
     };
 
@@ -494,6 +497,7 @@ int main(int argc, char** argv) {
                 case SQUARE: keyboard.remove(); break;
                 case TRIANGLE: keyboard.write(" "); break;
                 case L1: keyboard.capital(); break;
+                case R1: keyboard.accept(); break;
                 case CROSS:
                     switch (keyboard.press()) {
                         case Keyboard::Send:
@@ -644,6 +648,19 @@ int main(int argc, char** argv) {
             column.update(std::move(freshChat)); again = columnAgain = true; }
         if (streams.changed(showVersion, show)) again = true;
         if (emotes.version() != emotesDrawn) { emotesDrawn = emotes.version(); again = columnAgain = true; }
+        if (panel == WRITING) {
+            if (keyboard.words != offeredFor || emotes.version() != offeredEmotes) {
+                offeredFor = keyboard.words;
+                offeredEmotes = emotes.version();
+                size_t at = keyboard.words.find_last_of(' ');
+                std::string word = at == std::string::npos ? keyboard.words : keyboard.words.substr(at + 1);
+                keyboard.offer(emotes.startingWith(word, 4));
+                again = true;
+            }
+        } else if (!offeredFor.empty()) {
+            offeredFor.clear();
+            keyboard.offer({});
+        }
         // Moving emotes: 20 times a second is plenty for them.
         if (chatOn && column.moving && now - columnDrawn >= 50) again = columnAgain = true;
         bool waiting = player.waiting();

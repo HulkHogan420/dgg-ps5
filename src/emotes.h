@@ -35,6 +35,8 @@ public:
     void stop();
     /** The emote with this exact name, or nothing. Also nothing if its picture can't be opened. */
     const Emote* find(const std::string& word);
+    /** Emote names that start with [start], ignoring case, best first and at most [most]. */
+    std::vector<std::string> startingWith(const std::string& start, size_t most);
     /** Its picture, or nothing until it has arrived. */
     std::shared_ptr<const EmotePicture> picture(const Emote* emote);
     /** Goes up when something new can be drawn. */
@@ -58,6 +60,7 @@ private:
     std::mutex lock;
     std::condition_variable turned;
     std::unordered_map<std::string, Entry> all;
+    std::vector<std::string> order;
     std::deque<Entry*> asked;
     std::string forPage = "{\"emotes\":[],\"colours\":[]}";
     size_t held = 0;

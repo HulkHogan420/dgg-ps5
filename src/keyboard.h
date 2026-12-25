@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <utility>
 #include <vector>
 #include "text.h"
 
@@ -10,8 +11,29 @@ public:
     std::string words;
     bool sure = false;
 
+    /** Emote names to offer while a word is being typed. */
+    void offer(std::vector<std::string> next) {
+        suggestions = std::move(next);
+        if (chosen >= int(suggestions.size())) chosen = -1;
+    }
+    /** Uses the chosen suggestion, or the first one if none was chosen. */
+    void accept() {
+        if (suggestions.empty()) return;
+        if (chosen < 0) chosen = 0;
+        size_t at = words.find_last_of(' ');
+        words = (at == std::string::npos ? std::string() : words.substr(0, at + 1)) + suggestions[size_t(chosen)] + " ";
+        chosen = -1;
+        sure = false;
+    }
+
     void move(int across, int down) {
         sure = false;
+        if (chosen >= 0) {
+            if (across) chosen = (chosen + across + int(suggestions.size())) % int(suggestions.size());
+            else if (down > 0) chosen = -1;
+            return;
+        }
+        if (down < 0 && row == 0 && !suggestions.empty()) { chosen = 0; return; }
         const auto keys = rows();
         if (down) {
             // The key nearest to straight above or below, whatever its width.
@@ -31,6 +53,7 @@ public:
     }
     /** Presses the chosen key. Only [Send], [UsePhone] and [LogOut] need something from the app. */
     Act press() {
+        if (chosen >= 0) { accept(); return Write; }
         Key key = rows()[size_t(row)][size_t(column)];
         if (key.act != LogOut) sure = false;
         switch (key.act) {
@@ -43,19 +66,22 @@ public:
         }
         return key.act;
     }
-    void write(const std::string& more) { if (words.size() + more.size() <= 512) words += more; }
+    void write(const std::string& more) { chosen = -1; if (words.size() + more.size() <= 512) words += more; }
     void remove() {
+        chosen = -1;
         while (!words.empty() && (words.back() & 0xC0) == 0x80) words.pop_back();
         if (!words.empty()) words.pop_back();
     }
-    void capital() { shift = !shift; }
+    void capital() { chosen = -1; shift = !shift; }
 
     void draw(Canvas& to, Text& text, int left, int top, int wide, const std::string& who, const Colour (&c)[5]) {
         const Colour &back = c[0], &key = c[1], &white = c[2], &quiet = c[3], &accent = c[4];
         const int pad = 28, unit = (wide - pad * 2) / 10, high = 58;
         to.fill(left, top, wide, to.h - top, back);
         text.draw(to, left + pad, top + 14, "Chatting as " + who, 24, quiet);
-        std::string help = "✕ Type   □ Delete   △ Space   L1 Capital   ○ Close";
+        std::string help = "✕ Type   □ Delete   △ Space   L1 Capital";
+        if (!suggestions.empty()) help += "   ▲ Suggestions   R1 Use";
+        help += "   ○ Close";
         text.draw(to, left + wide - pad - text.width(help, 22), top + 16, help, 22, quiet);
         to.rounded(left + pad, top + 52, wide - pad * 2, 60, 12, key);
         // The end of what's written is what matters while writing.
@@ -65,13 +91,28 @@ public:
         if (words.empty()) text.draw(to, x + 10, top + 61, "Write a message", 30, quiet);
         else x = text.draw(to, x, top + 61, words.substr(from), 30, white);
         to.fill(x + 2, top + 64, 3, 36, accent);
+        const int bar = top + 120;
+        to.rounded(left + pad, bar, wide - pad * 2, 52, 12, key);
+        if (suggestions.empty()) {
+            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, "Type two letters of an emote name for suggestions", 22, quiet);
+        } else {
+            int at = left + pad + 12;
+            for (size_t i = 0; i < suggestions.size(); i++) {
+                bool on = int(i) == chosen;
+                std::string label = text.fit(suggestions[i], 24, 292, true);
+                int width = text.width(label, 24, true) + 28;
+                to.rounded(at, bar + 4, width, 44, 10, on ? accent : back);
+                text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? back : white, true);
+                at += width + 10;
+            }
+        }
         const auto keys = rows();
         for (size_t r = 0; r < keys.size(); r++) {
             float at = 0;
             for (size_t i = 0; i < keys[r].size(); i++) {
                 const Key& k = keys[r][i];
-                bool on = int(r) == row && int(i) == column, lit = (k.act == Shift && shift) || (k.act == Signs && signs);
-                int kx = left + pad + int(at * float(unit)), ky = top + 126 + int(r) * (high + 8), kw = int(k.wide * float(unit)) - 8;
+                bool on = chosen < 0 && int(r) == row && int(i) == column, lit = (k.act == Shift && shift) || (k.act == Signs && signs);
+                int kx = left + pad + int(at * float(unit)), ky = top + 182 + int(r) * (high + 8), kw = int(k.wide * float(unit)) - 8;
                 to.rounded(kx, ky, kw, high, 12, on ? accent : key);
                 std::string label = k.act == LogOut && sure ? "Press again to log out" : k.label;
                 int size = k.act == Write ? 30 : 25;
@@ -80,7 +121,7 @@ public:
             }
         }
     }
-    static const int HIGH = 126 + 6 * 66 + 12;
+    static const int HIGH = 126 + 56 + 6 * 66 + 12;
 
 private:
     struct Key { std::string label; Act act; float wide; };
@@ -96,6 +137,7 @@ private:
         all.push_back({{"Chat on my phone or laptop", UsePhone, 5}, {"Log out", LogOut, 5}});
         return all;
     }
-    int row = 1, column = 0;
+    int row = 1, column = 0, chosen = -1;
     bool shift = false, signs = false;
+    std::vector<std::string> suggestions;
 };

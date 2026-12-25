@@ -26,6 +26,11 @@ int main(int, char** argv) {
     size_t end = names.find("]");
     for (size_t at = names.find("[\"") + 2; at < end;) { size_t stop = names.find('"', at); all.push_back(names.substr(at, stop - at)); at = stop + 3; }
     check(all.size() > 300, std::to_string(all.size()) + " emotes listed");
+    auto om = emotes.startingWith("om", 4);
+    check(!om.empty() && om[0] == "OMEGALUL" && std::find(om.begin(), om.end(), "omgBruh") != om.end(), "emote suggestions ignore case and follow site order");
+    auto pepe = emotes.startingWith("pepeh", 4);
+    check(pepe.size() == 1 && pepe[0] == "PepeHands", "typing more narrows the suggestion");
+    check(emotes.startingWith("o", 4).empty() && emotes.startingWith("OMEGALUL", 4).empty(), "suggestions need two letters and skip an exact name");
     std::vector<uint8_t> dots(size_t(1900 * 1500 * 4), 30);
     Canvas sheet{dots.data(), 1900, 1500, 1900 * 4};
     auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
