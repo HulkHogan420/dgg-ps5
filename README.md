@@ -9,6 +9,10 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/HulkHogan420/dgg-ps5/releases/latest/download/PPSA93947.zip"><img src="https://img.shields.io/badge/Download-PPSA93947.zip-5aaeff?style=for-the-badge" alt="Download PPSA93947.zip"></a>
+</p>
+
+<p align="center">
   <b><a href="#what-it-does">What it does</a> · <a href="#buttons">Buttons</a> · <a href="#install">Install</a> · <a href="#log-in-to-chat">Log in</a> · <a href="docs/GUIDE.md">Full guide</a></b>
 </p>
 
@@ -53,21 +57,15 @@ You can also chat from a phone or laptop on the same Wi-Fi while the stream play
 
 ## Install
 
-You need a jailbroken PS5 with an FTP server and ShadowMount running, and a Linux computer set up for [building the app](docs/GUIDE.md#building).
+You need a jailbroken PS5 with an FTP server and **ShadowMount** running.
 
-1. Make the app:
-
-   ```bash
-   tools/build-tile.sh
-   ```
-
-2. Copy it to the PS5, using your PS5's address:
-
-   ```bash
-   tools/send.sh <PS5 address>
-   ```
-
+1. Download [`PPSA93947.zip`](https://github.com/HulkHogan420/dgg-ps5/releases/latest/download/PPSA93947.zip) and unzip it.
+2. Copy the `PPSA93947` folder to `/data/homebrew/` on the PS5 with an FTP app such as [FileZilla](https://filezilla-project.org).
 3. Open **DGG** from the home screen. ShadowMount adds the tile by itself.
+
+To update, close DGG and copy the new folder over the old one.
+
+To build it yourself, see [the guide](docs/GUIDE.md#building).
 
 ## Log in to chat
 
@@ -89,4 +87,8 @@ You can watch and read chat without logging in. To write:
 
 The [full guide](docs/GUIDE.md) covers whispers, emotes, the phone page, building and fixing problems.
 
-<sub>A personal fan project, not made by or connected to destiny.gg, Kick or Sony. The video library inside uses the GPL licence, so sharing the app means sharing its code too.</sub>
+## License
+
+[GNU General Public License v3.0](LICENSE). See [credits and licences](THIRD_PARTY_NOTICES.md) for the work of others inside the app.
+
+<sub>A personal fan project, not made by or connected to destiny.gg, Kick or Sony. Homebrew for a jailbroken console, at your own risk.</sub>

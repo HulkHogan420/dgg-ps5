@@ -65,6 +65,7 @@ The key is saved on the PS5 in a file called `login`, and the devices you let in
 |---|---|
 | `tools/build-tile.sh` | The home screen app, in `dist/PPSA93947` |
 | `tools/send.sh <PS5 address>` | Copies that app to `/data/homebrew` and checks the copy |
+| `tools/pack.sh` | Packs that app and the licences into `dist/PPSA93947.zip` |
 | `tools/build.sh` | A version for the websrv launcher |
 | `tools/build.sh laptop` | A copy for testing on this computer |
 
@@ -76,7 +77,7 @@ These need to be in folders beside this one:
 | `../ps5-template` | The packing tools from ps5-native-app-boilerplate (GPL-3.0) |
 | `../dav1d` | [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.5, which opens AVIF emotes (BSD licence, copyright VideoLAN and dav1d authors). `tools/build-dav1d.sh` builds it |
 
-The video library inside uses the GPL licence, so sharing the app means sharing its code too.
+DGG uses the [GPL-3.0 licence](../LICENSE), so sharing the app means sharing its code too. The work of others inside it is listed in [credits and licences](../THIRD_PARTY_NOTICES.md).
 
 ## If something goes wrong
 
