@@ -34,6 +34,19 @@ int main() {
     back.press();
     check(back.words == "om1", "down returns from the suggestions to the keys");
 
+    Keyboard quick;
+    quick.write("om");
+    quick.offer({"OMEGALUL"});
+    quick.accept();
+    quick.accept();
+    check(quick.words == "OMEGALUL ", "pressing R1 twice quickly adds one emote");
+
+    Keyboard full;
+    full.write(std::string(505, 'x') + " om");
+    full.offer({"OMEGALUL"});
+    full.accept();
+    check(full.words.size() == 508, "a suggestion can't pass the 512 letter limit");
+
     std::printf("%s\n", bad ? "FAILED" : "all good");
     return bad;
 }

@@ -40,6 +40,7 @@ public:
 
 private:
     void listen();
+    static int openDoor();
     void serve(int door);
     void renew();
     bool known(const std::string& head);

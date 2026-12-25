@@ -246,7 +246,8 @@ static bool avif(const Emote& e, const std::string& file, bool still, EmotePictu
     }
     // Colour and see-through tracks are separate AV1 streams; join them into one picture again.
     auto joinedFrame = [](const AVFrame* colourFrame, const AVFrame* alphaFrame, AVFrame& joined) -> const AVFrame* {
-        if (!alphaFrame || !alphaFrame->data[0]) return colourFrame;
+        // A damaged file can have a smaller see-through part, which must not be read past its edge.
+        if (!alphaFrame || !alphaFrame->data[0] || alphaFrame->width != colourFrame->width || alphaFrame->height != colourFrame->height) return colourFrame;
         AVPixelFormat withAlpha = AV_PIX_FMT_NONE;
         switch (colourFrame->format) {
             case AV_PIX_FMT_YUV420P: withAlpha = AV_PIX_FMT_YUVA420P; break;

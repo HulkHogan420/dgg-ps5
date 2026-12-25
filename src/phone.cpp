@@ -77,8 +77,7 @@ void Phone::forget() {
     if (onSecret) onSecret("");
 }
 
-void Phone::listen() {
-    if (thread.joinable()) return;
+int Phone::openDoor() {
     int door = socket(AF_INET, SOCK_STREAM, 0), on = 1;
     sockaddr_in here{};
     here.sin_family = AF_INET;
@@ -86,10 +85,16 @@ void Phone::listen() {
     here.sin_addr.s_addr = htonl(INADDR_ANY);
     if (door >= 0) setsockopt(door, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
     if (door < 0 || bind(door, reinterpret_cast<sockaddr*>(&here), sizeof here) || ::listen(door, 16) || fcntl(door, F_SETFL, O_NONBLOCK) < 0) {
-        logLine("The phone page couldn't start");
         if (door >= 0) ::close(door);
-        return;
+        return -1;
     }
+    return door;
+}
+
+void Phone::listen() {
+    if (thread.joinable()) return;
+    int door = openDoor();
+    if (door < 0) { logLine("The phone page couldn't start"); return; }
     stopping = false;
     thread = std::thread([this, door] { serve(door); });
 }
@@ -113,7 +118,22 @@ void Phone::serve(int door) {
     // Browsers open several connections at once and leave some idle, so nobody may hold up the rest.
     struct Visitor { int file; std::string in, out; size_t done; std::chrono::steady_clock::time_point until; };
     std::vector<Visitor> visitors;
+    auto awake = std::chrono::system_clock::now();
+    bool broken = false;
     while (!stopping) {
+        // Rest mode drops connections, perhaps without saying so. A gap in time means it has just ended.
+        auto clock = std::chrono::system_clock::now();
+        if (clock - awake > std::chrono::seconds(20)) broken = true;
+        awake = clock;
+        if (broken) {
+            for (const Visitor& v : visitors) ::close(v.file);
+            visitors.clear();
+            if (door >= 0) ::close(door);
+            door = openDoor();
+            broken = door < 0;
+            if (!broken) logLine("The phone page opened again");
+            if (broken) { rest(3000, stopping); continue; }
+        }
         std::vector<pollfd> wait{{door, short(visitors.size() < 32 ? POLLIN : 0), 0}};
         for (const Visitor& v : visitors) wait.push_back({v.file, short(v.out.empty() ? POLLIN : POLLOUT), 0});
         if (poll(wait.data(), wait.size(), 150) < 0) std::this_thread::sleep_for(std::chrono::milliseconds(20));
@@ -139,6 +159,7 @@ void Phone::serve(int door) {
             }
             if (over) { ::close(v.file); visitors.erase(visitors.begin() + long(i)); }
         }
+        if (wait[0].revents & (POLLERR | POLLHUP | POLLNVAL)) { broken = true; rest(1000, stopping); continue; }
         if (wait[0].revents & POLLIN) {
             sockaddr_in who{};
             socklen_t size = sizeof who;
@@ -149,7 +170,7 @@ void Phone::serve(int door) {
         }
     }
     for (const Visitor& v : visitors) ::close(v.file);
-    ::close(door);
+    if (door >= 0) ::close(door);
 }
 
 /** One value out of a sent form, with its %20s and +s put back. */

@@ -21,7 +21,10 @@ public:
         if (suggestions.empty()) return;
         if (chosen < 0) chosen = 0;
         size_t at = words.find_last_of(' ');
-        words = (at == std::string::npos ? std::string() : words.substr(0, at + 1)) + suggestions[size_t(chosen)] + " ";
+        std::string next = (at == std::string::npos ? std::string() : words.substr(0, at + 1)) + suggestions[size_t(chosen)] + " ";
+        if (next.size() <= 512) words = next;
+        // They were for the old word: a quick second press must not add another.
+        suggestions.clear();
         chosen = -1;
         sure = false;
     }
