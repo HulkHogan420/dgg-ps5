@@ -73,7 +73,7 @@ pthread_t diagThread;
 std::atomic<bool> diagInside{false};
 #endif
 
-bool httpGet(const std::string& url, std::string& body, long* status) {
+static bool load(const std::string& url, const std::string* json, const std::string& header, std::string& body, long* status) {
 #ifdef DIAG
     diagThread = pthread_self();
     diagInside = true;
@@ -88,12 +88,27 @@ bool httpGet(const std::string& url, std::string& body, long* status) {
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &body);
+    curl_slist* headers = nullptr;
+    if (json) {
+        headers = curl_slist_append(headers, "Content-Type: application/json");
+        headers = curl_slist_append(headers, header.c_str());
+        curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE, long(json->size()));
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, json->c_str());
+    }
     CURLcode result = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(curl);
+    curl_slist_free_all(headers);
     if (status) *status = code;
     if (result != CURLE_OK) logLine("Couldn't load a page: %s", curl_easy_strerror(result));
     return result == CURLE_OK && code == 200;
+}
+
+bool httpGet(const std::string& url, std::string& body, long* status) { return load(url, nullptr, "", body, status); }
+
+bool httpPost(const std::string& url, const std::string& json, const std::string& header, std::string& body, long* status) {
+    return load(url, &json, header, body, status);
 }
 
 // ---- Live connections -----------------------------------------------------------------------

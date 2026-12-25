@@ -11,18 +11,22 @@ struct Channel {
     /** People from chat watching it here, and everyone watching it. */
     int watchers = 0, viewers = 0;
     bool live = true;
-    bool playable() const { return platform == "kick"; }
+    bool playable() const { return platform == "kick" || platform == "twitch"; }
+    bool same(const std::string& site, const std::string& channel) const { return platform == site && id == channel; }
+    /** "twitch" as people write it: "Twitch". */
+    static std::string siteName(std::string platform);
 };
 
-/** Finds out who is live on Kick, and keeps [Player] supplied with the right video address. */
+/** Finds out who is live on Kick or Twitch, and keeps [Player] supplied with the right video address. */
 class Streams {
 public:
     explicit Streams(class Player& player) : player(player) {}
+    /** A Kick channel, or "twitch/name" for one on Twitch. */
     void start(const std::string& first);
     void stop();
 
     struct View {
-        std::string channel, name, title, status;
+        std::string channel, platform = "kick", name, title, status;
         int viewers = 0, height = 0;
         /** The picture heights this stream comes in, biggest first. */
         std::vector<int> sizes;

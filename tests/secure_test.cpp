@@ -1,14 +1,15 @@
-// The video must be refused when the certificate can't be trusted.
+// The video must be refused when the certificate can't be trusted. Needs a folder with the wrong certificates, and a live Kick channel.
 #include <SDL2/SDL.h>
 #include <cstdio>
 #include "../src/json.h"
 #include "../src/net.h"
 #include "../src/player.h"
-int main(int, char** v) {
+int main(int c, char** v) {
+    if (c < 3) return std::printf("Usage: secure_test wrong-folder live-kick-channel\n"), 2;
     SDL_Init(SDL_INIT_AUDIO);
     netStart("assets");
     std::string body;
-    if (!httpGet("https://kick.com/api/v2/channels/xqc", body)) return 2;
+    if (!httpGet(std::string("https://kick.com/api/v2/channels/") + v[2], body)) return 2;
     std::string url = Json::parse(body)["playback_url"].str();
     int bad = 0;
     for (const char* folder : {(const char*)"assets", (const char*)v[1]}) {

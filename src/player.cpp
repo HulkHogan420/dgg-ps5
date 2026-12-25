@@ -248,6 +248,7 @@ void Player::session(const std::string& url, int turn) {
     AVPacket* packet = av_packet_alloc();
     AVFrame* frame = av_frame_alloc();
     double soundTime = 0;
+    int rate = 0, channels = 0, kind = -1;
     while (current(turn) && (pictures || sound)) {
         {
             // Enough of both in hand: wait until some is used.
@@ -270,7 +271,12 @@ void Player::session(const std::string& url, int turn) {
         } else if (packet->stream_index == a && sound && avcodec_send_packet(sound, packet) >= 0) {
             while (avcodec_receive_frame(sound, frame) >= 0) {
                 AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-                if (!convert) {
+                // A Twitch ad can have another kind of sound than the stream after it.
+                if (!convert || rate != frame->sample_rate || channels != frame->ch_layout.nb_channels || kind != frame->format) {
+                    swr_free(&convert);
+                    rate = frame->sample_rate;
+                    channels = frame->ch_layout.nb_channels;
+                    kind = frame->format;
                     swr_alloc_set_opts2(&convert, &stereo, AV_SAMPLE_FMT_S16, RATE, &frame->ch_layout, AVSampleFormat(frame->format), frame->sample_rate, 0, nullptr);
                     if (!convert || swr_init(convert) < 0) break;
                 }

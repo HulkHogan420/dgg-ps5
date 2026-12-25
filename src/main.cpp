@@ -1,4 +1,4 @@
-// DGG for PS5: Destiny's stream on Kick with the live chat beside it.
+// DGG for PS5: Destiny's stream and others from Kick and Twitch, with the live chat beside it.
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_main.h>
 #include <sys/stat.h>
@@ -505,7 +505,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.2 starting");
+    logLine("DGG 1.3 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -700,7 +700,7 @@ int main(int argc, char** argv) {
     };
     auto openStreams = [&] {
         showPanel(STREAMS);
-        for (size_t i = 0; i < channels.size(); i++) if (channels[i].playable() && channels[i].id == show.channel) choice = int(i);
+        for (size_t i = 0; i < channels.size(); i++) if (channels[i].same(show.platform, show.channel)) choice = int(i);
     };
     auto openPicking = [&] {
         showPanel(PICKING);
@@ -732,7 +732,7 @@ int main(int argc, char** argv) {
             if (button == LEFT || button == RIGHT || button == L1) showPanel(NOTHING);
             else if (button == CROSS && size_t(choice) < channels.size()) {
                 const Channel to = channels[size_t(choice)];
-                if (!to.playable()) { tell("DGG can't play " + to.platform + " streams yet"); return; }
+                if (!to.playable()) { tell("DGG can't play " + Channel::siteName(to.platform) + " streams yet"); return; }
                 paused = false;
                 streams.choose(to);
                 infoUntil = SDL_GetTicks() + 6000;
@@ -1014,7 +1014,7 @@ int main(int argc, char** argv) {
                 Channel on = size_t(choice) < channels.size() ? channels[size_t(choice)] : Channel();
                 channels = streams.list();
                 choice = std::min(choice, int(channels.size()) - 1);
-                for (size_t i = 0; i < channels.size(); i++) if (channels[i].id == on.id && channels[i].platform == on.platform) choice = int(i);
+                for (size_t i = 0; i < channels.size(); i++) if (channels[i].same(on.platform, on.id)) choice = int(i);
                 again = true;
             }
         }
@@ -1111,7 +1111,7 @@ int main(int argc, char** argv) {
             }
             right = text.draw(stage, right, y, show.name.empty() ? "DGG" : show.name, 38, WHITE, true);
             if (show.live) {
-                std::string facts = grouped(show.viewers) + " watching on Kick" + (show.height > 1 ? "   " + std::to_string(show.height) + "p" : "");
+                std::string facts = grouped(show.viewers) + " watching on " + Channel::siteName(show.platform) + (show.height > 1 ? "   " + std::to_string(show.height) + "p" : "");
                 text.draw(stage, right + 28, y + 11, facts, 26, QUIET);
             }
             text.draw(stage, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
@@ -1175,7 +1175,7 @@ int main(int argc, char** argv) {
             text.draw(stage, x + wideCard - 36 - text.width(many, 24), y + 32, many, 24, QUIET);
             for (int i = from; i < from + rows; i++) {
                 const Channel& c = channels[size_t(i)];
-                bool on = i == choice, playing = c.playable() && c.id == show.channel;
+                bool on = i == choice, playing = c.same(show.platform, show.channel);
                 int at = y + 88 + (i - from) * 154, px = x + 34, tx = x + 34 + Thumbs::WIDE + 24, room = x + wideCard - 48 - tx;
                 stage.rounded(x + 24, at, wideCard - 48, 146, 14, on ? ACCENT : CARD);
                 stage.fill(px, at + 10, Thumbs::WIDE, Thumbs::HIGH, RAISED);
@@ -1185,8 +1185,7 @@ int main(int argc, char** argv) {
                 text.draw(stage, tx + room - end, at + 12, from, 30, on ? BACK : c.watchers ? GOLD : QUIET, true);
                 text.draw(stage, tx, at + 12, text.fit(c.name, 32, room - end - 24, true), 32, on ? BACK : c.playable() ? WHITE : QUIET, true);
                 text.draw(stage, tx, at + 58, text.fit(c.title, 25, room), 25, on ? BACK : WHITE);
-                std::string site = c.platform;
-                site[0] = char(std::toupper(static_cast<unsigned char>(site[0])));
+                std::string site = Channel::siteName(c.platform);
                 std::string facts = !c.live ? "Offline" : (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
                 text.draw(stage, tx, at + 98, facts, 23, on ? BACK : QUIET);
             }

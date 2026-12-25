@@ -12,6 +12,8 @@ void netStart(const std::string& assets);
 
 /** Gives the page, or false. [status] is 0 if there was no answer. */
 bool httpGet(const std::string& url, std::string& body, long* status = nullptr);
+/** The same, but sends JSON first. [header] is one more line for the site, such as "Name: value". */
+bool httpPost(const std::string& url, const std::string& json, const std::string& header, std::string& body, long* status = nullptr);
 
 /** Stays connected to a wss:// address until [stop], trying again when it drops. */
 class Socket {

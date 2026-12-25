@@ -71,7 +71,7 @@ int main() {
     s.embeds(R"({"type":"dggApi:streamInfo","data":{"streams":{"twitch":null,"kick":null}}})");
     s.embeds(R"({"type":"dggApi:embeds","data":[{"platform":"kick","id":"few","count":2,"mediaItem":{"metadata":{"displayName":"Few","live":true}}},{"platform":"twitch","id":"many","count":300,"mediaItem":{"metadata":{"displayName":"Many","title":"T","viewers":9,"live":true,"previewUrl":"https://x/y"}}},{"platform":"kick","id":"../bad","count":5},{"platform":"kick","id":"destiny","count":40}]})");
     auto list = s.list();
-    check(list.size() == 3 && list[0].name == "Many" && list[0].watchers == 300 && !list[0].playable() && list[1].watchers == 2 && list[2].name == "Destiny" && !list[2].live && list[2].watchers == 40, "the most watched by chat first, Destiny last while offline");
+    check(list.size() == 3 && list[0].name == "Many" && list[0].watchers == 300 && list[0].playable() && list[0].same("twitch", "many") && !list[0].same("kick", "many") && list[1].watchers == 2 && list[2].name == "Destiny" && !list[2].live && list[2].watchers == 40, "the most watched by chat first, Destiny last while offline");
     s.embeds(R"({"type":"dggApi:streamInfo","data":{"streams":{"kick":{"live":true,"viewers":5000,"status_text":"hi"}}}})");
     check(s.list()[0].name == "Destiny" && s.list()[0].viewers == 5000, "Destiny first while live");
     for (const char* junk : {"", "{", "{\"type\":\"dggApi:embeds\"}", "{\"type\":\"dggApi:embeds\",\"data\":[null,1,{}]}", "{\"type\":\"dggApi:streamInfo\",\"data\":7}"}) s.embeds(junk);
