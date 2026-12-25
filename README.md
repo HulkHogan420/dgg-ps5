@@ -1,6 +1,6 @@
 # DGG for PS5
 
-Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 1.1.
+Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 1.2.
 
 ## Buttons
 | Button | What it does |
@@ -30,7 +30,7 @@ R1 opens the keyboard. As you type a word, emotes and people in chat whose names
 ## Whispers, polls and settings
 Whispers work while DGG is open and are kept only in memory: older ones, and any that come while DGG is closed, are on destiny.gg. A pop-up shows only who wrote, not what. "/w name message" also sends a whisper. Other commands that begin with / are not sent at all, so a private answer can't end up in chat.
 
-A long pinned message is cut short in chat; the menu (L1) shows all of it. A running poll is shown at the top of chat. Emotes play for a moment, and again for as long as their message is chosen with ▲. They can also be set to move all the time. That, the chat's side, width and text size and the pop-ups are in the menu under "Chat settings".
+A long pinned message is cut short in chat; the menu (L1) shows all of it, and can hide it from chat until a new one is pinned. A running poll is shown at the top of chat. Emotes play for a moment, and again for as long as their message is chosen with ▲. They can also be set to move all the time. That, the chat's side, width and text size and the pop-ups are in the menu under "Chat settings".
 
 ## Putting it on the PS5
 With the PS5's FTP server and ShadowMount running:

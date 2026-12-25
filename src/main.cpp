@@ -59,6 +59,15 @@ static std::string grouped(int number) {
 struct Piece { std::string text; Colour colour; bool bold; int x; const Emote* emote = nullptr; };
 using Line = std::vector<Piece>;
 
+/** Tells one pinned message from another. Letters and digits only, so it can be kept like the settings. */
+static std::string pinMark(const Message& m) {
+    unsigned long long mark = 1469598103934665603ull;
+    for (char c : m.nick + "\n" + m.text) mark = (mark ^ uint8_t(c)) * 1099511628211ull;
+    char out[40];
+    std::snprintf(out, sizeof out, "dgghiddenpinv1%016llx", mark);
+    return out;
+}
+
 class ChatColumn {
 public:
     ChatColumn(Text& text, Emotes& emotes) : text(text), emotes(emotes) {}
@@ -68,6 +77,8 @@ public:
     int size = 25;
     /** Whether every emote keeps playing, not only those in the chosen message. */
     bool always = false;
+    /** The pinned message that isn't shown, as pinMark gives it. */
+    std::string hidden;
     /** The running poll, shown instead of the pinned message. */
     std::shared_ptr<const Poll> poll;
 
@@ -130,7 +141,7 @@ public:
         int top = 80, bottom = to.h - (picked ? 92 : 24);
         to.fill(left, top - 2, to.w - left, 2, RAISED);
         if (poll) top += pollCard(to, left + 12, top + 12, to.w - left - 24) + 20;
-        else if (latest.pinned) {
+        else if (latest.pinned && pinMark(*latest.pinned) != hidden) {
             std::vector<Line> lines;
             lay(*latest.pinned, size, room - 24, lines);
             const bool more = lines.size() > 4;
@@ -494,7 +505,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.1 starting");
+    logLine("DGG 1.2 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -597,6 +608,7 @@ int main(int argc, char** argv) {
     Look look = Look::from(recall(folder, "settings"));
     column.size = look.letters();
     column.always = look.always;
+    column.hidden = recall(folder, "hidden");
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
     bool chatOn = true, paused = false, running = true, again = true, columnAgain = true, wasWaiting = false;
@@ -671,7 +683,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<Panel, std::string>> all;
         auto fresh = [](unsigned n) { return n ? "   " + std::to_string(n) + " new" : std::string(); };
         if (poll && !poll->ended) all.push_back({VOTING, "Vote in the poll"});
-        if (pinned) all.push_back({PINNED, "Read the pinned message"});
+        if (pinned) all.push_back({PINNED, "Read or hide the pinned message"});
         all.push_back({STREAMS, "What chat is watching"});
         all.push_back({PICKING, "Reply to a message"});
         all.push_back({MENTIONS, "Messages with your name" + fresh(mentionsKnown - mentionsRead)});
@@ -748,6 +760,13 @@ int main(int argc, char** argv) {
             return;
         }
         if (panel == PINNED) {
+            if (button == CROSS && pinned) {
+                const bool hide = pinMark(*pinned) != column.hidden;
+                column.hidden = hide ? pinMark(*pinned) : "";
+                const bool kept = keep(folder, "hidden", column.hidden);
+                tell(!hide ? "The pinned message is back in chat" : kept ? "Hidden until a new message is pinned" : "Hidden until DGG closes");
+                columnAgain = true;
+            }
             if (button == L1 || button == CROSS) showPanel(NOTHING);
             return;
         }
@@ -1258,7 +1277,7 @@ int main(int argc, char** argv) {
             stage.rounded(x, y, wideCard, tall, 24, BAR);
             text.draw(stage, x + 36, y + 28, "PINNED", 22, GOLD, true);
             column.block(stage, *pinned, x + 36, y + 72, room, 1000, letters);
-            text.draw(stage, x + 36, y + tall - 54, "○ Close", 24, QUIET);
+            text.draw(stage, x + 36, y + tall - 54, pinMark(*pinned) == column.hidden ? "✕ Show it in chat     ○ Close" : "✕ Hide it from chat     ○ Close", 24, QUIET);
         } else if (panel == VOTING && poll) {
             int count = int(poll->options.size()), wideCard = 1000, step = std::min(76, 700 / count);
             choice = std::min(choice, count - 1);
