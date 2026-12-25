@@ -82,11 +82,11 @@ public:
     }
     void capital() { chosen = -1; shift = !shift; }
 
-    void draw(Canvas& to, Text& text, int left, int top, int wide, const std::string& who, const Colour (&c)[5]) {
+    void draw(Canvas& to, Text& text, int left, int top, int wide, const std::string& who, bool secret, const Colour (&c)[5]) {
         const Colour &back = c[0], &key = c[1], &white = c[2], &quiet = c[3], &accent = c[4];
         const int pad = 28, unit = (wide - pad * 2) / 10, high = 58;
         to.fill(left, top, wide, to.h - top, back);
-        text.draw(to, left + pad, top + 14, "Chatting as " + who, 24, quiet);
+        text.draw(to, left + pad, top + 14, who, 24, secret ? Colour{0xF2, 0xC1, 0x4E} : quiet, secret);
         std::string help = "✕ Type   □ Delete   △ Space   L1 Capital";
         if (!suggestions.empty()) help += "   ▲ Suggestions   R1 Use";
         help += "   ○ Close";
@@ -96,7 +96,7 @@ public:
         size_t from = 0;
         while (from < words.size() && text.width(words.substr(from), 30) > wide - pad * 2 - 60) Text::next(words, from);
         int x = left + pad + 20;
-        if (words.empty()) text.draw(to, x + 10, top + 61, "Write a message", 30, quiet);
+        if (words.empty()) text.draw(to, x + 10, top + 61, secret ? "Write a whisper. Only they will see it" : "Write a message", 30, quiet);
         else x = text.draw(to, x, top + 61, words.substr(from), 30, white);
         to.fill(x + 2, top + 64, 3, 36, accent);
         const int bar = top + 120;
@@ -108,7 +108,7 @@ public:
             for (size_t i = 0; i < suggestions.size(); i++) {
                 bool on = int(i) == chosen;
                 bool person = i >= suggestions.size() - people;
-                std::string label = text.fit((person ? "@" : "") + suggestions[i], 24, 292, true);
+                std::string label = text.fit((person ? "@" : "") + suggestions[i], 24, (wide - pad * 2 - 24) / 4 - 40, true);
                 int width = text.width(label, 24, true) + 28;
                 to.rounded(at, bar + 4, width, 44, 10, on ? accent : back);
                 text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? back : person ? accent : white, true);

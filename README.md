@@ -1,16 +1,18 @@
 # DGG for PS5
 
-Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.7.
+Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.8.
 
 ## Buttons
 | Button | What it does |
 |---|---|
 | ✕ | Pause, or go back to the live moment |
 | △ | Hide or show chat |
-| □ | Picture quality menu |
+| L1 | Menu: polls, streams, replies, your mentions, whispers, settings |
+| □ | Picture quality |
 | R1 | Write in chat, or log in first |
-| ◀ ▶ | Destiny, or the other Kick streams chat is watching |
-| ▲ ▼ or right stick | Scroll chat |
+| ◀ ▶ | What chat is watching, with how many people from chat are there |
+| ▲ | Choose a message, then ✕ to reply or □ to whisper to that person |
+| Right stick | Scroll chat |
 | ○ | Back to the newest message |
 | Touchpad | Show the title and buttons when chat is hidden |
 | Options, twice | Close |
@@ -25,6 +27,11 @@ The key is saved on the PS5 in a file called `login` (let-in devices are in `pho
 ## Writing in chat
 R1 opens the keyboard. As you type a word, emotes and people in chat whose names start with those letters appear above the keys; names have an @. Start the word with @ for names only. Press ▲ to reach them and ◀ ▶ to choose one, then ✕ to use it. R1 uses the first suggestion straight away. ○ closes the keyboard.
 
+## Whispers, polls and settings
+Whispers work while DGG is open and are kept only in memory: older ones, and any that come while DGG is closed, are on destiny.gg. A pop-up shows only who wrote, not what. "/w name message" also sends a whisper. Other commands that begin with / are not sent at all, so a private answer can't end up in chat.
+
+A running poll is shown at the top of chat. The chat's side, width and text size and the pop-ups are in the menu under "Chat settings".
+
 ## Putting it on the PS5
 With the PS5's FTP server and ShadowMount running:
 1. `tools/build-tile.sh` makes the app in `dist/PPSA93947`.
@@ -34,7 +41,7 @@ With the PS5's FTP server and ShadowMount running:
 The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
 
 ## Can't do yet
-YouTube-only streams, votes and whispers. Four emotes that only come as AVIF pictures (BINGQILIN, RaveDoge, SHROOMSTINY, Smadge) show as their names on the PS5, because its toolkit has no reader for them; the laptop copy shows them.
+Twitch and YouTube streams (they are listed, but can't be played). Polls and whispers aren't on the phone page yet. Four emotes that only come as AVIF pictures (BINGQILIN, RaveDoge, SHROOMSTINY, Smadge) show as their names on the PS5, because its toolkit has no reader for them; the laptop copy shows them.
 
 ## Building
 `tools/build-tile.sh` makes the tile app, using the packing tools from ps5-native-app-boilerplate (GPL-3.0) in `../ps5-template`. `tools/build.sh` makes a version for the websrv launcher. `tools/build.sh laptop` makes a copy for testing on this computer.

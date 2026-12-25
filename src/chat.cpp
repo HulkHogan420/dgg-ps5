@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <chrono>
 #include <map>
 #include <random>
 #include "json.h"
@@ -35,8 +36,11 @@ void Chat::start() {
             connected = false;
             me.clear();
             // A message that didn't get out in time is not sent later by surprise.
-            if (!outgoing.empty()) trouble = "Chat disconnected, so that wasn't sent.";
+            if (!outgoing.empty()) refuse("Chat disconnected, so that wasn't sent.");
+            settle();
             outgoing.clear();
+            // A running poll is sent again after connecting.
+            if (poll && !poll->ended) poll = nullptr;
             version++;
         };
         wire.cookie = [this] {
@@ -50,13 +54,11 @@ void Chat::start() {
             if ((answer == 401 || answer == 403) && !key.empty()) { state = View::Refused; version++; }
         };
         wire.onTurn = [this] {
-            std::vector<std::string> now;
             {
                 std::lock_guard<std::mutex> hold(lock);
                 if (renew) return false;
-                now.swap(outgoing);
             }
-            for (const std::string& text : now) socket->send(text);
+            for (const std::string& text : take()) socket->send(text);
             return true;
         };
         wire.run("chat.destiny.gg", "/ws", stopping);
@@ -77,6 +79,14 @@ void Chat::login(const std::string& fresh) {
     me.clear();
     trouble.clear();
     outgoing.clear();
+    // The next person here must not see any of this.
+    self.clear();
+    named.clear();
+    conversations.clear();
+    failedTo.clear();
+    failedText.clear();
+    last = Nothing;
+    talkVersion++;
     renew = true;
     version++;
 }
@@ -85,10 +95,188 @@ bool Chat::say(const std::string& text) {
     std::lock_guard<std::mutex> hold(lock);
     if (!connected || me.empty() || text.empty() || outgoing.size() > 4) return false;
     trouble.clear();
+    failedTo.clear();
     said = text;
+    last = Words;
     version++;
     outgoing.push_back("MSG {\"data\":" + Json::quote(text) + "}");
     return true;
+}
+
+long long Chat::clockNow() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::vector<std::string> Chat::take() {
+    std::lock_guard<std::mutex> hold(lock);
+    std::vector<std::string> now;
+    now.swap(outgoing);
+    return now;
+}
+
+std::string Chat::write(const std::string& text) {
+    if (text.size() > 1 && text[0] == '/' && std::isalpha(static_cast<unsigned char>(text[1]))) {
+        size_t space = text.find(' ');
+        std::string command = lower(text.substr(0, space));
+        for (const char* one : {"/w", "/whisper", "/message", "/msg", "/m", "/tell", "/t", "/dm", "/pm"}) if (command == one) {
+            size_t from = text.find_first_not_of(' ', std::min(space, text.size())), to = text.find(' ', std::min(from, text.size()));
+            size_t words = text.find_first_not_of(' ', std::min(to, text.size()));
+            if (from == std::string::npos || words == std::string::npos) return "Write it like this: /w name message";
+            std::string nick = text.substr(from, to - from);
+            if (nick[0] == '@') nick.erase(0, 1);
+            return whisper(nick, text.substr(words));
+        }
+        // Chat would show it to everyone, such as a private answer that begins with "/r".
+        if (command != "/me") return "DGG on the PS5 doesn't know " + command.substr(0, 20) + ", so nothing was sent.";
+    }
+    return say(text) ? "" : "Chat isn't connected right now. Try again in a moment.";
+}
+
+std::string Chat::whisper(const std::string& nick, const std::string& text) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (nick.empty() || nick.size() > 40 || !std::all_of(nick.begin(), nick.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; })) return "That isn't a name in chat.";
+    if (lower(nick) == lower(self)) return "You can't whisper to yourself.";
+    if (text.empty()) return "Write a message first.";
+    if (!connected || me.empty() || outgoing.size() > 4) return "Chat isn't connected right now. Try again in a moment.";
+    trouble.clear();
+    said.clear();
+    failedTo.clear();
+    last = Whispered;
+    outgoing.push_back("PRIVMSG {\"nick\":" + Json::quote(nick) + ",\"data\":" + Json::quote(text) + "}");
+    Whisper line;
+    line.state = Whisper::Sending;
+    line.mine = true;
+    line.text = text;
+    line.when = double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    talk(nick).lines.push_back(line);
+    version++;
+    return "";
+}
+
+std::string Chat::vote(size_t option) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (!poll || poll->ended || option >= poll->options.size()) return "That poll is over.";
+    if (!poll->canVote || poll->mine) return "You have already voted.";
+    if (!connected || me.empty() || outgoing.size() > 4) return "Chat isn't connected right now. Try again in a moment.";
+    trouble.clear();
+    said.clear();
+    failedTo.clear();
+    last = Voted;
+    outgoing.push_back("CASTVOTE {\"vote\":\"" + std::to_string(option + 1) + "\"}");
+    version++;
+    return "";
+}
+
+/** The conversation with someone, moved to the front. Call while holding the lock. */
+Talk& Chat::talk(const std::string& nick) {
+    auto found = std::find_if(conversations.begin(), conversations.end(), [&](const Talk& t) { return lower(t.nick) == lower(nick); });
+    if (found == conversations.end()) {
+        if (conversations.size() >= 50) conversations.pop_back();
+        Talk fresh;
+        fresh.nick = nick;
+        conversations.insert(conversations.begin(), fresh);
+    } else std::rotate(conversations.begin(), found, found + 1);
+    Talk& t = conversations.front();
+    if (t.lines.size() >= 200) t.lines.erase(t.lines.begin());
+    talkVersion++;
+    return t;
+}
+
+bool Chat::talks(unsigned& known, std::vector<Talk>& all) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (known == talkVersion) return false;
+    known = talkVersion;
+    all = conversations;
+    return true;
+}
+
+void Chat::read(const std::string& nick) {
+    std::lock_guard<std::mutex> hold(lock);
+    for (Talk& t : conversations) if (t.unread && lower(t.nick) == lower(nick)) { t.unread = 0; talkVersion++; }
+}
+
+/** Whispers that were on their way when chat disconnected may never have arrived. Call while holding the lock. */
+void Chat::settle() {
+    for (Talk& t : conversations) for (Whisper& w : t.lines) if (w.state == Whisper::Sending) { w.state = Whisper::Failed; talkVersion++; }
+}
+
+/** What was sent last didn't work. Call while holding the lock. */
+void Chat::refuse(const std::string& why) {
+    trouble = why;
+    troubles++;
+    failedTo.clear();
+    if (last == Whispered && !conversations.empty()) {
+        // The newest one of ours that is still on its way, wherever it is.
+        Talk* where = nullptr;
+        Whisper* what = nullptr;
+        for (Talk& t : conversations) for (Whisper& w : t.lines) if (w.state == Whisper::Sending && (!what || w.when >= what->when)) { where = &t; what = &w; }
+        if (what) { failedTo = where->nick; failedText = what->text; what->state = Whisper::Failed; talkVersion++; }
+    }
+    last = Nothing;
+}
+
+int Poll::percent(size_t option) const {
+    long all = 0;
+    for (int v : votes) all += v;
+    return all > 0 && option < votes.size() ? int((votes[option] * 200L + all) / (all * 2)) : 0;
+}
+
+int Poll::winner() const {
+    auto most = std::max_element(votes.begin(), votes.end());
+    return hidden || most == votes.end() || *most == 0 ? -1 : int(most - votes.begin());
+}
+
+/** Milliseconds, from a number or a date such as 2026-12-25T10:00:00. Only good for telling two apart. */
+static double moment(const Json& json) {
+    if (json.kind == Json::Number) return json.num();
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    double s = 0;
+    if (std::sscanf(json.str().c_str(), "%d-%d-%dT%d:%d:%lf", &y, &mo, &d, &h, &mi, &s) < 6) return 0;
+    return ((((mo * 31.0 + d) * 24 + h) * 60 + mi) * 60 + s) * 1000;
+}
+
+void Chat::startPoll(const Json& json) {
+    Poll p;
+    p.question = json["question"].str();
+    p.by = json["nick"].str();
+    for (const Json& option : json["options"].list) if (p.options.size() < 12) p.options.push_back(option.str());
+    if (p.options.empty()) return;
+    for (size_t i = 0; i < p.options.size(); i++) p.votes.push_back(i < json["totals"].list.size() ? std::max(0, int(json["totals"].list[i].num())) : 0);
+    p.total = std::max(0, int(json["totalvotes"].num()));
+    p.mine = std::max(0, int(json["myvote"].num()));
+    p.hidden = json["hidden"].yes();
+    p.canVote = !json["canvote"].has() || json["canvote"].yes();
+    double length = std::max(0.0, std::min(json["time"].num(), 86400000.0)), passed = std::max(0.0, std::min(moment(json["now"]) - moment(json["start"]), length));
+    p.ends = clockNow() + (long long)(length - passed);
+    poll = std::make_shared<Poll>(p);
+    pollGone = 0;
+}
+
+void Chat::endPoll(const Json& json) {
+    if (!poll || poll->ended) return;
+    Poll p = *poll;
+    if (!json["totals"].list.empty()) {
+        for (size_t i = 0; i < p.votes.size(); i++) p.votes[i] = i < json["totals"].list.size() ? std::max(0, int(json["totals"].list[i].num())) : 0;
+        p.total = int(json["totalvotes"].num(p.total));
+        p.hidden = false;
+    }
+    p.ended = true;
+    int won = p.winner();
+    Message m;
+    m.kind = Message::Notice;
+    m.text = "Poll ended: " + p.question + (won < 0 ? "" : " \"" + p.options[size_t(won)] + "\" won with " + std::to_string(p.percent(size_t(won))) + "%.");
+    add(m);
+    poll = std::make_shared<Poll>(p);
+    pollGone = clockNow() + 15000;
+}
+
+/** Remembers a message with our name. Call while holding the lock. */
+void Chat::mention(const std::shared_ptr<const Message>& message, bool fresh) {
+    if (message->kind != Message::Said || lower(message->nick) == lower(self) || !Chat::mentions(message->text, self)) return;
+    for (const auto& old : named) if (old->id == message->id) return;
+    named.push_back(message);
+    if (named.size() > 50) named.pop_front();
+    if (fresh) mentioned++;
 }
 
 std::string Chat::since(const std::string& known, unsigned after) {
@@ -154,8 +342,16 @@ void Chat::stop() {
 
 bool Chat::changed(unsigned& known, View& view) {
     std::lock_guard<std::mutex> hold(lock);
+    // The result stays for a moment.
+    if (poll && pollGone && clockNow() > pollGone) { poll = nullptr; pollGone = 0; version++; }
     if (known == version) return false;
     known = version;
+    view.troubles = troubles;
+    view.failedTo = failedTo;
+    view.failedText = failedText;
+    view.poll = poll;
+    view.mentions.assign(named.begin(), named.end());
+    view.mentioned = mentioned;
     view.messages.assign(messages.begin(), messages.end());
     view.pinned = pinned;
     view.people = int(people.size());
@@ -205,7 +401,9 @@ void Chat::hide(const std::string& nick) {
         gone.green = gone.action = false;
         gone.combo = 1;
         gone.change = ++lastChange;
-        old = std::make_shared<Message>(gone);
+        auto fresh = std::make_shared<Message>(gone);
+        for (auto& m : named) if (m->id == old->id) m = fresh;
+        old = fresh;
     }
 }
 
@@ -218,14 +416,22 @@ void Chat::event(const std::string& name, const std::string& data) {
         add(m);
     };
     if (name == "HISTORY") {
+        past = true;
         for (const Json& old : json.list) {
             size_t space = old.text.find(' ');
             if (space != std::string::npos && old.text.compare(0, 7, "HISTORY")) event(old.text.substr(0, space), old.text.substr(space + 1));
         }
+        past = false;
         return;
     }
     if (name == "ME") {
         me = json["nick"].str();
+        if (!me.empty() && self != me) {
+            self = me;
+            named.clear();
+            // Older messages came before we knew our name.
+            for (const auto& m : messages) mention(m, false);
+        }
         if (!key.empty() && state != View::Refused) state = me.empty() ? View::Refused : View::In;
         return;
     }
@@ -237,10 +443,11 @@ void Chat::event(const std::string& name, const std::string& data) {
             {"duplicate", "That's the same as your last message."}, {"submode", "Chat is in subscriber only mode."},
             {"muted", "You are muted."}, {"banned", "You are banned from chat. See your profile for details."},
             {"toomanyconnections", "Too many chats open. Close one on another device."},
-            {"nochatting", "Your account can't chat yet. Pick a username on your profile first."}};
+            {"alreadyvoted", "You have already voted."}, {"notfound", "There's nobody with that name."}, {"privmsgbanned", "You can't whisper right now."},
+            {"privmsgaccounttooyoung", "Your account is too new to whisper."}, {"bannedphrase", "Blocked, because it contains a banned phrase."}, {"nochatting", "Your account can't chat yet. Pick a username on your profile first."}};
         std::string why = json["description"].str(json.str("unknown"));
         auto found = known.find(why);
-        trouble = found != known.end() ? found->second : "Chat said no: " + why.substr(0, 60);
+        refuse(found != known.end() ? found->second : "Chat said no: " + why.substr(0, 60));
         return;
     }
     auto arrives = [&](const std::string& nick) { if (!nick.empty()) people[lower(nick)] = nick; };
@@ -272,6 +479,38 @@ void Chat::event(const std::string& name, const std::string& data) {
         return;
     }
     if (json.kind != Json::Object) return;
+    if (name == "PRIVMSGSENT") {
+        // They are answered in the order they were sent.
+        Whisper* first = nullptr;
+        for (Talk& t : conversations) for (Whisper& w : t.lines) if (w.state == Whisper::Sending && (!first || w.when < first->when)) first = &w;
+        if (first) { first->state = Whisper::Fine; talkVersion++; }
+        return;
+    }
+    if (name == "PRIVMSG") {
+        if (past || nick.empty() || text.empty()) return;
+        Talk& t = talk(nick);
+        Whisper w;
+        w.text = text;
+        w.when = json["timestamp"].num();
+        t.lines.push_back(w);
+        t.unread++;
+        return;
+    }
+    if (name == "POLLSTART") { if (!past) startPoll(json); return; }
+    if (name == "POLLSTOP") { if (!past) endPoll(json); return; }
+    if (name == "VOTECAST" || name == "VOTECOUNTED") {
+        if (past || !poll || poll->ended) return;
+        Poll p = *poll;
+        int vote = int(json["vote"].num(std::atoi(json["vote"].str("0").c_str())));
+        if (name == "VOTECOUNTED") { p.mine = vote; p.canVote = false; last = Nothing; }
+        else {
+            int many = std::max(0, std::min(int(json["quantity"].num(1)), 1000));
+            if (!p.hidden && vote >= 1 && size_t(vote) <= p.votes.size()) p.votes[size_t(vote - 1)] += many;
+            p.total += many;
+        }
+        poll = std::make_shared<Poll>(p);
+        return;
+    }
     clock = json["timestamp"].num();
 
     // After reconnecting, chat sends recent messages again.
@@ -298,7 +537,10 @@ void Chat::event(const std::string& name, const std::string& data) {
         m.subscriber = json["subscription"]["tier"].num() > 0 || contains(features, "subscriber");
         m.moderator = contains(features, "admin") || contains(features, "moderator") || contains(json["roles"], "ADMIN") || contains(json["roles"], "MODERATOR");
         m.green = !m.text.empty() && m.text[0] == '>' && (m.subscriber || m.moderator);
+        // Ours arrived, so nothing is waiting for an answer.
+        if (!past && lower(nick) == lower(self) && last == Words) last = Nothing;
         add(m);
+        if (!self.empty()) mention(messages.back(), !past);
     } else if (name == "MUTE") {
         double length = json["duration"].num();
         hide(text);

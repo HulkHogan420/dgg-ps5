@@ -76,12 +76,18 @@ void Streams::wake() {
     turned.notify_all();
 }
 
-void Streams::step(int by) {
+std::vector<Channel> Streams::list() {
     std::lock_guard<std::mutex> hold(lock);
-    int count = int(channels.size()), at = 0;
-    for (int i = 0; i < count; i++) if (channels[size_t(i)].id == view.channel) at = i;
-    const Channel& next = channels[size_t((at + by + count) % count)];
-    if (next.id == view.channel) return;
+    std::vector<Channel> all{destiny};
+    all[0].id = "destiny";
+    all[0].name = "Destiny";
+    all.insert(destiny.live ? all.end() : all.begin(), channels.begin(), channels.end());
+    return all;
+}
+
+void Streams::choose(const Channel& next) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (!next.playable() || (next.id == view.channel && !held)) return;
     view = View();
     view.channel = next.id;
     view.name = next.name;
@@ -111,18 +117,43 @@ void Streams::pause() {
 }
 
 void Streams::embeds(const std::string& text) {
-    if (text.find(":embeds\"") == std::string::npos) return;
-    Json json = Json::parse(text);
-    std::vector<Channel> found{{"destiny", "Destiny", 0}};
-    for (const Json& item : json["data"].list) {
-        std::string id = item["id"].str();
-        bool plain = !id.empty() && id.size() < 65 && std::all_of(id.begin(), id.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-'; });
-        if (item["platform"].str() != "kick" || !plain || id == "destiny") continue;
-        found.push_back({id, item["mediaItem"]["metadata"]["displayName"].str(id), int(item["count"].num())});
+    if (text.find(":streamInfo\"") != std::string::npos) {
+        const Json json = Json::parse(text);
+        const Json& kick = json["data"]["streams"]["kick"];
+        std::lock_guard<std::mutex> hold(lock);
+        destiny.live = kick["live"].yes();
+        destiny.viewers = int(kick["viewers"].num());
+        destiny.title = destiny.live ? kick["status_text"].str() : "";
+        destiny.picture = destiny.live ? kick["preview"].str() : "";
+        listed++;
+        return;
     }
+    if (text.find(":embeds\"") == std::string::npos) return;
+    const Json json = Json::parse(text);
+    std::vector<Channel> found;
+    int watching = 0;
+    for (const Json& item : json["data"].list) {
+        Channel c;
+        c.id = item["id"].str();
+        c.platform = item["platform"].str();
+        c.watchers = int(item["count"].num());
+        bool plain = !c.id.empty() && c.id.size() < 65 && std::all_of(c.id.begin(), c.id.end(), [](unsigned char l) { return std::isalnum(l) || l == '_' || l == '-'; });
+        if (!plain || c.platform.empty() || found.size() >= 50) continue;
+        if (c.playable() && c.id == "destiny") { watching = c.watchers; continue; }
+        const Json& about = item["mediaItem"]["metadata"];
+        c.name = about["displayName"].str(c.id);
+        c.title = about["title"].str();
+        c.picture = about["previewUrl"].str();
+        c.viewers = int(about["viewers"].num());
+        c.live = about["live"].yes();
+        found.push_back(c);
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Channel& a, const Channel& b) { return a.watchers > b.watchers; });
     std::lock_guard<std::mutex> hold(lock);
-    if (found.size() != channels.size()) logLine("Chat is watching %d Kick streams", int(found.size()) - 1);
+    if (found.size() != channels.size()) logLine("Chat is watching %d other streams", int(found.size()));
     channels = found;
+    destiny.watchers = watching;
+    listed++;
 }
 
 void Streams::follow() {

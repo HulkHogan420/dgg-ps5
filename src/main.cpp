@@ -7,6 +7,9 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <chrono>
+#include <fstream>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
@@ -19,6 +22,7 @@
 #include "player.h"
 #include "streams.h"
 #include "text.h"
+#include "thumbs.h"
 extern "C" {
 #include <libavutil/frame.h>
 }
@@ -40,7 +44,7 @@ extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 #define DGG_CHANNEL "destiny"
 #endif
 
-static const int W = 1920, H = 1080, SIDE = 480;
+static const int W = 1920, H = 1080, MOST_SIDE = 576;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
     QUIET{0x98, 0xA2, 0xB6}, ACCENT{0x5C, 0xB0, 0xFF}, LIVE{0xE5, 0x38, 0x3B}, MINE{0x1B, 0x2A, 0x3D}, GREEN{0x8B, 0xC3, 0x4A}, GOLD{0xF2, 0xC1, 0x4E};
 
@@ -60,29 +64,58 @@ public:
     ChatColumn(Text& text, Emotes& emotes) : text(text), emotes(emotes) {}
     /** Whether an emote on screen is still playing. */
     bool moving = false;
+    /** How big the letters are. */
+    int size = 25;
+    /** The running poll, shown instead of the pinned message. */
+    std::shared_ptr<const Poll> poll;
 
     void update(Chat::View&& fresh) {
         // While chat reconnects it doesn't say who we are, but that hasn't changed.
         if (!fresh.me.empty() || fresh.login == Chat::View::Out || fresh.login == Chat::View::Refused) me = fresh.me;
         // While reading back, the messages stay put and new ones wait.
-        if (scroll > 0) {
+        if (scroll > 0 || picked) {
             waiting = std::move(fresh);
             hasWaiting = true;
         } else view = std::move(fresh);
     }
     void move(int by) {
         scroll = std::max(0, std::min(scroll + by, longest));
-        if (scroll == 0) newest();
+        if (scroll == 0 && !picked) newest();
+    }
+
+    /** Chooses a message to answer: the newest at first, then further up or down. False if there is none. */
+    bool pick(int by) {
+        const auto& all = view.messages;
+        int at = int(all.size());
+        if (picked) for (size_t i = 0; i < all.size(); i++) if (all[i]->id == picked->id) at = int(i);
+        for (int i = at + by; i >= 0 && i < int(all.size()); i += by) if (all[size_t(i)]->kind == Message::Said && all[size_t(i)]->combo == 1 && !all[size_t(i)]->nick.empty()) {
+            picked = all[size_t(i)];
+            follow = true;
+            return true;
+        }
+        return picked != nullptr;
+    }
+    std::shared_ptr<const Message> choice() const { return picked; }
+
+    /** One message anywhere on the screen, at most [most] lines of it. Gives how tall it is. */
+    int block(Canvas& to, const Message& message, int x, int y, int room, size_t most, int letters, bool paint = true) {
+        std::vector<Line> lines;
+        lay(message, letters, room, lines);
+        if (lines.size() > most) lines.resize(most);
+        if (paint) { int at = y; for (const Line& line : lines) { put(to, x, at, line, letters, 0, to.h, 1u << 30); at += height(line, letters); } }
+        return height(lines, letters);
     }
     void newest() {
         scroll = 0;
+        picked = nullptr;
+        follow = false;
         if (hasWaiting) view = std::move(waiting);
         hasWaiting = false;
     }
     bool back() const { return scroll > 0; }
 
     void draw(Canvas& to, int left) {
-        const int size = 25, pad = 22, room = to.w - left - pad * 2;
+        const int pad = 22, room = to.w - left - pad * 2;
         to.fill(left, 0, to.w - left, to.h, BAR);
         moving = false;
         const Uint32 now = SDL_GetTicks();
@@ -91,17 +124,18 @@ public:
         text.draw(to, left + pad, 24, "Chat", 30, WHITE, true);
         std::string people = latest.connected ? grouped(latest.people) + " people" : "Connecting...";
         text.draw(to, to.w - pad - text.width(people, 23), 30, people, 23, QUIET);
-        int top = 80, bottom = to.h - 24;
+        int top = 80, bottom = to.h - (picked ? 92 : 24);
         to.fill(left, top - 2, to.w - left, 2, RAISED);
-        if (latest.pinned) {
+        if (poll) top += pollCard(to, left + 12, top + 12, to.w - left - 24) + 20;
+        else if (latest.pinned) {
             std::vector<Line> lines;
             lay(*latest.pinned, size, room - 24, lines);
             if (lines.size() > 4) lines.resize(4);
-            int tall = height(lines) + 46;
+            int tall = height(lines, size) + 46;
             to.rounded(left + 12, top + 12, to.w - left - 24, tall, 12, RAISED);
             text.draw(to, left + pad + 4, top + 18, "PINNED", 17, GOLD, true);
             int y = top + 42;
-            for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h, 1u << 30); y += height(line); }
+            for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h, 1u << 30); y += height(line, size); }
             top += tall + 20;
         }
         if (view.messages.empty()) {
@@ -112,19 +146,25 @@ public:
         const int gap = 9;
         int y = bottom + scroll;
         bool reachedTop = true;
+        int pickTop = 0, pickTall = 0;
         std::vector<Line> lines;
         for (size_t i = view.messages.size(); i-- > 0;) {
-            if (y < top) { reachedTop = false; break; }
+            if (y < top && (!follow || pickTall)) { reachedTop = false; break; }
             lines.clear();
             const Message& message = *view.messages[i];
             lay(message, size, message.kind == Message::Special ? room - 16 : room, lines);
-            int tall = height(lines);
+            int tall = height(lines, size);
             y -= tall;
             int x = left + pad;
             if (message.kind == Message::Special) {
                 int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
                 if (b > a) { to.fill(left + 12, a, to.w - left - 24, b - a, RAISED); to.fill(left + 12, a, 4, b - a, GOLD); }
                 x += 8;
+            } else if (picked && message.id == picked->id) {
+                pickTop = y;
+                pickTall = tall;
+                int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
+                if (b > a) { to.fill(left, a, to.w - left, b - a, RAISED); to.fill(left, a, 5, b - a, WHITE); }
             } else if (message.kind == Message::Said && message.nick != me && Chat::mentions(message.text, me)) {
                 int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
                 if (b > a) { to.fill(left, a, to.w - left, b - a, MINE); to.fill(left, a, 5, b - a, ACCENT); }
@@ -133,11 +173,24 @@ public:
             auto& seen = since[message.id];
             if (seen.first != message.change) seen = {message.change, now};
             int at = y;
-            for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - seen.second); at += height(line); }
+            for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - seen.second); at += height(line, size); }
             y -= gap;
         }
         longest = reachedTop ? std::max(0, scroll - (y + gap - top)) : scroll + 4000;
         if (scroll > longest) scroll = longest;
+        if (follow) {
+            follow = false;
+            int off = pickTop < top + 8 ? top + 8 - pickTop : pickTop + pickTall > bottom - 8 ? bottom - 8 - pickTop - pickTall : 0;
+            int next = std::max(0, std::min(scroll + off, longest));
+            if (pickTall && next != scroll) { scroll = next; draw(to, left); return; }
+        }
+        if (picked) {
+            to.fill(left, to.h - 76, to.w - left, 76, BAR);
+            to.fill(left, to.h - 76, to.w - left, 2, RAISED);
+            std::string keys = text.fit("✕ Reply   □ Whisper   ○ Back", 24, room);
+            text.draw(to, left + (to.w - left - text.width(keys, 24)) / 2, to.h - 56, keys, 24, WHITE);
+            return;
+        }
         if (scroll > 0) {
             std::string label = hasWaiting ? "New messages  ○" : "Newest  ○";
             int wide = text.width(label, 22, true) + 40, x = left + (to.w - left - wide) / 2;
@@ -147,19 +200,55 @@ public:
     }
 
 private:
-    static int height(const Line& line) {
-        int most = Text::line(25);
+    /** Draws the poll and gives how tall it is. */
+    int pollCard(Canvas& to, int x, int y, int wide) {
+        const Poll& p = *poll;
+        const int room = wide - 32, row = 50;
+        Message asked;
+        asked.kind = Message::Special;
+        asked.text = p.question;
+        int question = block(to, asked, x, y, room, 3, 24, false);
+        size_t shown = std::min<size_t>(p.options.size(), 6);
+        int tall = 48 + question + int(shown) * row + 48;
+        to.rounded(x, y, wide, tall, 12, RAISED);
+        text.draw(to, x + 16, y + 12, p.ended ? "POLL ENDED" : "POLL", 17, GOLD, true);
+        long long left = std::max(0LL, (p.ends - Chat::clockNow() + 999) / 1000);
+        std::string time = p.ended ? "" : std::to_string(left / 60) + ":" + (left % 60 < 10 ? "0" : "") + std::to_string(left % 60);
+        text.draw(to, x + wide - 16 - text.width(time, 20, true), y + 10, time, 20, WHITE, true);
+        block(to, asked, x + 16, y + 40, room, 3, 24);
+        for (size_t i = 0; i < shown; i++) pollRow(to, p, i, x + 16, y + 48 + question + int(i) * row, room, row - 6, 22, false);
+        std::string foot = grouped(p.total) + (p.total == 1 ? " vote" : " votes") + (p.ended ? "" : p.mine ? "   You voted" : p.canVote ? "   L1  Vote" : "");
+        if (p.options.size() > shown) foot += "   +" + std::to_string(p.options.size() - shown) + " more";
+        text.draw(to, x + 16, y + tall - 38, foot, 20, QUIET);
+        return tall;
+    }
+
+public:
+    /** One option of a poll with its share of the votes. */
+    void pollRow(Canvas& to, const Poll& p, size_t i, int x, int y, int wide, int tall, int letters, bool on) {
+        int part = p.hidden ? 0 : p.percent(i);
+        to.rounded(x, y, wide, tall, 10, on ? ACCENT : BAR);
+        if (part && !on) to.rounded(x, y, std::max(20, wide * part / 100), tall, 10, p.ended && int(i) == p.winner() ? Colour{0x4E, 0x6E, 0x32} : Colour{0x2C, 0x4A, 0x6E});
+        std::string share = p.hidden ? "" : std::to_string(part) + "%";
+        int at = y + (tall - Text::line(letters)) / 2, end = text.width(share, letters, true);
+        text.draw(to, x + wide - 14 - end, at, share, letters, on ? BACK : WHITE, true);
+        text.draw(to, x + 14, at, text.fit((p.mine == int(i) + 1 ? "✓ " : "") + p.options[i], letters, wide - end - 44), letters, on ? BACK : WHITE);
+    }
+
+private:
+    static int height(const Line& line, int letters) {
+        int most = Text::line(letters);
         for (const Piece& piece : line) if (piece.emote) most = std::max(most, piece.emote->h + 4);
         return most;
     }
-    static int height(const std::vector<Line>& lines) {
+    static int height(const std::vector<Line>& lines, int letters) {
         int total = 0;
-        for (const Line& line : lines) total += height(line);
+        for (const Line& line : lines) total += height(line, letters);
         return total;
     }
 
     void put(Canvas& to, int x, int y, const Line& line, int size, int top, int bottom, Uint32 age) {
-        int tall = height(line);
+        int tall = height(line, size);
         for (const Piece& piece : line) {
             if (!piece.emote) { text.draw(to, x + piece.x, y + (tall - Text::line(size)) / 2, piece.text, size, piece.colour, piece.bold, top, bottom); continue; }
             int at = y + (tall - piece.emote->h) / 2;
@@ -217,6 +306,7 @@ private:
         };
         if (m.kind == Message::Notice) add(m.text, QUIET, false, true);
         else if (m.kind == Message::Special) add(m.text, WHITE, true, true);
+        else if (m.nick.empty()) add(m.text, WHITE, false, true);
         else if (m.combo > 1) {
             add(m.text + " ", WHITE, false, true);
             add("x" + std::to_string(m.combo), GOLD, true);
@@ -231,7 +321,8 @@ private:
     std::unordered_map<unsigned, std::pair<unsigned, Uint32>> since;
     Chat::View view, waiting;
     std::string me;
-    bool hasWaiting = false;
+    std::shared_ptr<const Message> picked;
+    bool hasWaiting = false, follow = false;
     int scroll = 0, longest = 0;
 };
 
@@ -248,6 +339,7 @@ static int fromKey(SDL_Keycode key) {
         case SDLK_c: case SDLK_TAB: return TRIANGLE;
         case SDLK_i: return TOUCH;
         case SDLK_w: return R1;
+        case SDLK_m: return L1;
         case SDLK_ESCAPE: return OPTIONS;
         case SDLK_UP: return UP;
         case SDLK_DOWN: return DOWN;
@@ -297,6 +389,32 @@ static bool keep(const std::string& folder, const char* name, const std::string&
         std::remove(place.c_str());
     }
     return false;
+}
+
+/** How the user likes the screen. */
+struct Look {
+    int left = 0, width = 1, size = 1, popups = 1;
+    int side() const { return width == 0 ? 384 : width == 2 ? MOST_SIDE : 480; }
+    int letters() const { return size == 0 ? 21 : size == 2 ? 31 : size == 3 ? 38 : 25; }
+    /** Kept in the same way as the login, which allows only letters and digits. */
+    std::string packed() const { return "dggsettingsv1" + std::to_string(left) + std::to_string(width) + std::to_string(size) + std::to_string(popups); }
+    static Look from(const std::string& kept) {
+        Look look;
+        if (kept.size() != 17 || kept.compare(0, 13, "dggsettingsv1")) return look;
+        auto digit = [&](size_t i, int most, int usual) { int v = kept[13 + i] - '0'; return v >= 0 && v <= most ? v : usual; };
+        look.left = digit(0, 1, 0); look.width = digit(1, 2, 1); look.size = digit(2, 3, 1); look.popups = digit(3, 1, 1);
+        return look;
+    }
+};
+
+/** Such as "5 min ago", from a time in milliseconds. */
+static std::string ago(double when) {
+    double now = double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
+    long minutes = long((now - when) / 60000);
+    if (when <= 0 || minutes < 1) return "now";
+    if (minutes < 60) return std::to_string(minutes) + " min ago";
+    if (minutes < 1440) return std::to_string(minutes / 60) + " h ago";
+    return std::to_string(minutes / 1440) + " d ago";
 }
 
 #ifndef __PROSPERO__
@@ -367,7 +485,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.7 starting");
+    logLine("DGG 0.8 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -408,8 +526,7 @@ int main(int argc, char** argv) {
     SDL_ShowCursor(SDL_DISABLE);
     logLine("Screen %dx%d", screen->w, screen->h);
     Canvas canvas{static_cast<uint8_t*>(page->pixels), W, H, page->pitch};
-    std::vector<uint8_t> columnDots(size_t(SIDE) * H * 4);
-    Canvas columnPage{columnDots.data(), SIDE, H, SIDE * 4};
+    std::vector<uint8_t> columnDots(size_t(MOST_SIDE) * H * 4);
 
     STEP("fonts");
     Text text;
@@ -432,7 +549,17 @@ int main(int argc, char** argv) {
     STEP("chat");
     std::string savedKey = recall(folder, "login");
     if (!savedKey.empty()) chat.login(savedKey);
+#ifndef __PROSPERO__
+    // Tests can use a made-up chat from a file, with the second and then the line. The real chat is then left alone.
+    std::vector<std::pair<int, std::string>> made;
+    if (const char* file = std::getenv("DGG_LINES")) {
+        std::ifstream in(file);
+        for (std::string line; std::getline(in, line);) made.push_back({std::atoi(line.c_str()), line.substr(line.find(' ') + 1)});
+    } else
+#endif
     chat.start();
+    Thumbs thumbs;
+    thumbs.start();
     Emotes emotes;
     emotes.start();
     Phone phone;
@@ -446,7 +573,7 @@ int main(int argc, char** argv) {
         return "";
     };
     phone.onSay = [&](const std::string& words) -> std::string {
-        return chat.say(words) ? "" : "Not sent. DGG isn't connected to chat right now.";
+        return chat.write(words);
     };
     phone.onChat = [&](const std::string& run, unsigned after) { return chat.since(run, after); };
     phone.onPeople = [&] { return chat.everyone(); };
@@ -458,13 +585,15 @@ int main(int argc, char** argv) {
 
     STEP("loop");
     ChatColumn column(text, emotes);
+    Look look = Look::from(recall(folder, "settings"));
+    column.size = look.letters();
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
     bool chatOn = true, paused = false, running = true, again = true, columnAgain = true, wasWaiting = false;
     Uint32 infoUntil = SDL_GetTicks() + 8000, quitUntil = 0, held = 0, tick = 0, report = SDL_GetTicks(), scrolledAt = 0;
     int direction = 0, stick = 0, lean = 0;
     std::shared_ptr<Picture> last;
-    enum Panel { NOTHING, QUALITY, WRITING, PHONE } panel = NOTHING;
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING } panel = NOTHING;
     int choice = 0;
     Keyboard keyboard;
     std::string sentLast, notice, me;
@@ -473,20 +602,169 @@ int main(int argc, char** argv) {
     Uint32 noticeUntil = 0, columnDrawn = 0;
     unsigned emotesDrawn = 0, offeredEmotes = 0;
     std::string offeredFor;
+    // Whispers: who the keyboard is writing to, or empty for chat, and what was begun for each.
+    std::string whisperTo, talkWith, chatDraft;
+    std::map<std::string, std::string> whisperDrafts;
+    std::vector<Talk> talks;
+    unsigned talksVersion = 0, thumbsDrawn = 0, listDrawn = 0, mentionsKnown = 0, mentionsRead = 0, troublesKnown = 0, whispersKnown = 0;
+    std::vector<std::shared_ptr<const Message>> mentions;
+    std::vector<Channel> channels;
+    std::shared_ptr<const Poll> poll;
+    long long pollSecond = -1;
+    // A small card in the corner.
+    struct { std::string title; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
     const Uint32 began = SDL_GetTicks();
 
     auto tell = [&](const std::string& words) { notice = words; noticeUntil = SDL_GetTicks() + 5000; again = true; };
+    auto spread = [&] {
+        player.space(chatOn ? W - look.side() : W, chatOn ? (W - look.side()) * 9 / 16 : H);
+        again = columnAgain = true;
+    };
     auto showPanel = [&](Panel next) {
         if ((next == PHONE) != (panel == PHONE)) phone.panel(next == PHONE);
+        if (panel == WRITING && next != WRITING && !whisperTo.empty()) {
+            // What was meant for one person must never be left where chat's words go.
+            whisperDrafts[whisperTo] = keyboard.words;
+            keyboard.words = chatDraft;
+            chatDraft.clear();
+            whisperTo.clear();
+        }
+        if (panel == PICKING && next != PICKING) { column.newest(); columnAgain = true; }
+        if (next != panel) choice = 0;
         panel = next;
         if (next == WRITING) offeredFor = "\x01";
         else if (!offeredFor.empty()) { offeredFor.clear(); keyboard.offer({}); }
-        if (next == WRITING && !chatOn) { chatOn = true; player.space(W - SIDE, (W - SIDE) * 9 / 16); columnAgain = true; }
+        if ((next == WRITING || next == PICKING) && !chatOn) { chatOn = true; spread(); }
+        if (next == MENTIONS) mentionsRead = mentionsKnown;
+        if (next == TALK) chat.read(talkWith);
+        if (next == STREAMS) channels = streams.list();
+        again = true;
+    };
+    // Opens the keyboard for a whisper.
+    auto whisper = [&](const std::string& nick) {
+        if (login != Chat::View::In) { showPanel(PHONE); return; }
+        showPanel(WRITING);
+        chatDraft = keyboard.words;
+        keyboard.words = whisperDrafts[nick];
+        whisperTo = nick;
+    };
+    // Opens the keyboard with someone's name in it.
+    auto answer = [&](const std::string& nick) {
+        if (login != Chat::View::In) { showPanel(PHONE); return; }
+        showPanel(WRITING);
+        if (keyboard.words.compare(0, nick.size() + 1, nick + " ")) keyboard.words = nick + " " + keyboard.words;
+    };
+    auto unread = [&] { int n = 0; for (const Talk& t : talks) n += t.unread; return n; };
+    // What the menu offers right now.
+    auto menu = [&] {
+        std::vector<std::pair<Panel, std::string>> all;
+        auto fresh = [](unsigned n) { return n ? "   " + std::to_string(n) + " new" : std::string(); };
+        if (poll && !poll->ended) all.push_back({VOTING, "Vote in the poll"});
+        all.push_back({STREAMS, "What chat is watching"});
+        all.push_back({PICKING, "Reply to a message"});
+        all.push_back({MENTIONS, "Messages with your name" + fresh(mentionsKnown - mentionsRead)});
+        all.push_back({TALKS, "Whispers" + fresh(unsigned(unread()))});
+        all.push_back({SETTINGS, "Chat settings"});
+        all.push_back({QUALITY, "Picture quality"});
+        all.push_back({PHONE, login == Chat::View::In ? "Chat on my phone or laptop" : "Log in"});
+        return all;
+    };
+    auto openQuality = [&] {
+        if (paused || !show.live || show.sizes.empty()) { showPanel(NOTHING); tell("There's nothing playing to change the quality of"); return; }
+        showPanel(QUALITY);
+        choice = int(std::find(show.sizes.begin(), show.sizes.end(), show.height) - show.sizes.begin()) % int(show.sizes.size());
+    };
+    auto openStreams = [&] {
+        showPanel(STREAMS);
+        for (size_t i = 0; i < channels.size(); i++) if (channels[i].playable() && channels[i].id == show.channel) choice = int(i);
+    };
+    auto openPicking = [&] {
+        showPanel(PICKING);
+        if (!column.pick(-1)) { showPanel(NOTHING); tell("There are no messages to answer yet"); }
+        columnAgain = true;
     };
 
     // The buttons while a menu, the keyboard or the phone panel is open.
     auto pressPanel = [&](int button) {
-        if (button == CIRCLE || button == OPTIONS) { showPanel(NOTHING); return; }
+        if (button == CIRCLE || button == OPTIONS) {
+            showPanel(button == CIRCLE && panel == TALK ? TALKS : button == CIRCLE && panel == WRITING && !whisperTo.empty() && talkWith == whisperTo ? TALK : NOTHING);
+            return;
+        }
+        auto turn = [&](int count) { if (count && (button == UP || button == DOWN)) choice = (choice + (button == UP ? -1 : 1) + count) % count; };
+        if (panel == MENU) {
+            const auto items = menu();
+            turn(int(items.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS) switch (Panel to = items[size_t(choice) % items.size()].first; to) {
+                case QUALITY: openQuality(); break;
+                case STREAMS: openStreams(); break;
+                case PICKING: openPicking(); break;
+                default: showPanel(to);
+            }
+            return;
+        }
+        if (panel == STREAMS) {
+            turn(int(channels.size()));
+            if (button == LEFT || button == RIGHT || button == L1) showPanel(NOTHING);
+            else if (button == CROSS && size_t(choice) < channels.size()) {
+                const Channel to = channels[size_t(choice)];
+                if (!to.playable()) { tell("DGG can't play " + to.platform + " streams yet"); return; }
+                paused = false;
+                streams.choose(to);
+                infoUntil = SDL_GetTicks() + 6000;
+                showPanel(NOTHING);
+            }
+            return;
+        }
+        if (panel == PICKING) {
+            auto who = column.choice();
+            if (button == UP || button == DOWN) { column.pick(button == UP ? -1 : 1); columnAgain = true; }
+            else if (button == CROSS && who) answer(who->nick);
+            else if (button == SQUARE && who) { talkWith.clear(); whisper(who->nick); }
+            return;
+        }
+        if (panel == MENTIONS) {
+            turn(int(mentions.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS && size_t(choice) < mentions.size()) answer(mentions[mentions.size() - 1 - size_t(choice)]->nick);
+            return;
+        }
+        if (panel == TALKS) {
+            turn(int(talks.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS && size_t(choice) < talks.size()) { talkWith = talks[size_t(choice)].nick; showPanel(TALK); }
+            return;
+        }
+        if (panel == TALK) {
+            if (button == CROSS || button == R1) whisper(talkWith);
+            else if (button == L1) showPanel(NOTHING);
+            return;
+        }
+        if (panel == VOTING) {
+            if (!poll || poll->ended) { showPanel(NOTHING); return; }
+            turn(int(poll->options.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS) {
+                if (login != Chat::View::In) { showPanel(PHONE); return; }
+                std::string wrong = chat.vote(size_t(choice));
+                if (!wrong.empty()) tell(wrong);
+            }
+            return;
+        }
+        if (panel == SETTINGS) {
+            turn(4);
+            if (button == L1) { showPanel(NOTHING); return; }
+            if (button != LEFT && button != RIGHT && button != CROSS) return;
+            int* what[4] = {&look.left, &look.width, &look.size, &look.popups};
+            const int count[4] = {2, 3, 4, 2};
+            int row = choice % 4;
+            *what[row] = (*what[row] + (button == LEFT ? count[row] - 1 : 1)) % count[row];
+            column.size = look.letters();
+            if (!chatOn && row < 3) chatOn = true;
+            spread();
+            if (!keep(folder, "settings", look.packed())) tell("These settings last only until DGG closes");
+            return;
+        }
         if (panel == QUALITY) {
             int count = int(show.sizes.size());
             if (button == SQUARE) showPanel(NOTHING);
@@ -509,9 +787,10 @@ int main(int argc, char** argv) {
                     switch (keyboard.press()) {
                         case Keyboard::Send:
                             if (keyboard.words.find_first_not_of(' ') == std::string::npos) break;
-                            if (!chat.say(keyboard.words)) { tell("Chat isn't connected right now. Try again in a moment."); break; }
-                            sentLast = keyboard.words;
+                            if (std::string wrong = whisperTo.empty() ? chat.write(keyboard.words) : chat.whisper(whisperTo, keyboard.words); !wrong.empty()) { tell(wrong); break; }
+                            if (whisperTo.empty()) sentLast = keyboard.words;
                             keyboard.words.clear();
+                            if (!whisperTo.empty()) { talkWith = whisperTo; showPanel(TALK); break; }
                             column.newest();
                             columnAgain = true;
                             showPanel(NOTHING);
@@ -522,6 +801,11 @@ int main(int argc, char** argv) {
                             keyboard.sure = false;
                             keyboard.words.clear();
                             sentLast.clear();
+                            chatDraft.clear();
+                            whisperTo.clear();
+                            whisperDrafts.clear();
+                            talkWith.clear();
+                            popup.until = 0;
                             keep(folder, "login", "");
                             phone.forget();
                             chat.login("");
@@ -548,15 +832,12 @@ int main(int argc, char** argv) {
                 infoUntil = now + 4000;
                 break;
             case CIRCLE: column.newest(); columnAgain = true; infoUntil = now; break;
-            case SQUARE:
-                if (paused || !show.live || show.sizes.empty()) { tell("There's nothing playing to change the quality of"); break; }
-                choice = int(std::find(show.sizes.begin(), show.sizes.end(), show.height) - show.sizes.begin()) % int(show.sizes.size());
-                showPanel(QUALITY);
-                break;
+            case SQUARE: openQuality(); break;
+            case L1: showPanel(MENU); break;
             case R1: showPanel(login == Chat::View::In ? WRITING : PHONE); break;
             case TRIANGLE:
                 chatOn = !chatOn;
-                player.space(chatOn ? W - SIDE : W, chatOn ? (W - SIDE) * 9 / 16 : H);
+                spread();
                 infoUntil = now + 4000;
                 break;
             case TOUCH: infoUntil = infoUntil > now ? now : now + 8000; break;
@@ -564,14 +845,8 @@ int main(int argc, char** argv) {
                 if (quitUntil > now) running = false;
                 quitUntil = now + 4000;
                 break;
-            case UP: case DOWN:
-                if (chatOn) { column.move(button == UP ? 120 : -120); columnAgain = true; }
-                break;
-            case LEFT: case RIGHT:
-                paused = false;
-                streams.step(button == LEFT ? -1 : 1);
-                infoUntil = now + 6000;
-                break;
+            case UP: if (chatOn) openPicking(); break;
+            case LEFT: case RIGHT: openStreams(); break;
         }
     };
 
@@ -625,17 +900,45 @@ int main(int argc, char** argv) {
         (void)tick;
 #endif
 
+#ifndef __PROSPERO__
+        while (!made.empty() && now - began >= Uint32(made[0].first) * 1000) { chat.line(made[0].second); made.erase(made.begin()); }
+        if (std::getenv("DGG_LINES")) for (const std::string& out : chat.take()) logLine("TEST would send %s", out.c_str());
+#endif
         Chat::View freshChat;
         if (chat.changed(chatVersion, freshChat)) {
 #ifndef __PROSPERO__
             // Shows the keyboard in tests. Nothing can be sent this way: chat itself stays logged out.
             if (const char* as = std::getenv("DGG_PRETEND")) { freshChat.login = Chat::View::In; freshChat.me = std::strcmp(as, "1") ? as : "tester"; }
 #endif
-            if (!freshChat.trouble.empty() && freshChat.trouble != notice) {
+            if (freshChat.troubles != troublesKnown) {
+                troublesKnown = freshChat.troubles;
                 tell(freshChat.trouble);
-                // Gives the words back, so they needn't be written again.
-                if (keyboard.words.empty() && sentLast == freshChat.said) keyboard.words = sentLast;
+                // Gives the words back, so they needn't be written again. A whisper goes back only to its own place.
+                if (!freshChat.failedTo.empty()) {
+                    if (whisperTo == freshChat.failedTo) { if (keyboard.words.empty()) keyboard.words = freshChat.failedText; }
+                    else if (whisperDrafts[freshChat.failedTo].empty()) whisperDrafts[freshChat.failedTo] = freshChat.failedText;
+                } else if (!sentLast.empty() && sentLast == freshChat.said) {
+                    std::string& draft = whisperTo.empty() ? keyboard.words : chatDraft;
+                    if (draft.empty()) draft = sentLast;
+                }
             }
+            mentions = freshChat.mentions;
+            if (freshChat.mentioned != mentionsKnown) {
+                mentionsKnown = freshChat.mentioned;
+                if (panel == MENTIONS) { mentionsRead = mentionsKnown; if (choice) choice = std::min(choice + 1, int(mentions.size()) - 1); }
+                // With chat on screen it is highlighted there already.
+                if (look.popups && !chatOn && !mentions.empty()) { popup.title = "Your name in chat"; popup.message = mentions.back(); popup.until = now + 8000; }
+            }
+            if (freshChat.poll && !freshChat.poll->ended && (!poll || poll->question != freshChat.poll->question || poll->ended) && look.popups && !chatOn) {
+                auto about = std::make_shared<Message>();
+                about->kind = Message::Notice;
+                about->text = freshChat.poll->question;
+                popup.title = "New poll   L1  Vote";
+                popup.message = about;
+                popup.until = now + 10000;
+            }
+            poll = column.poll = freshChat.poll;
+            if (panel == VOTING && !poll) showPanel(NOTHING);
             me = freshChat.me;
             chatReady = freshChat.connected;
             if (freshChat.login != login) {
@@ -650,9 +953,35 @@ int main(int argc, char** argv) {
                     logLine("Chat didn't accept the login key");
                     tell(key.empty() ? "DGG no longer accepts your saved login key. Press R1 to log in again." : "DGG didn't accept that login key");
                 }
-                if (panel == WRITING && login != Chat::View::In) showPanel(NOTHING);
+                if ((panel == WRITING || panel == TALKS || panel == TALK || panel == MENTIONS) && login != Chat::View::In) showPanel(NOTHING);
             }
             column.update(std::move(freshChat)); again = columnAgain = true; }
+        if (chat.talks(talksVersion, talks)) {
+            if (panel == TALK) chat.read(talkWith);
+            unsigned waitingNow = unsigned(unread());
+            if (waitingNow > whispersKnown && !talks.empty() && panel != TALKS && !(panel == TALK && talks[0].nick == talkWith) && look.popups) {
+                // Others in the room can see the TV, so only the name is shown.
+                popup.title = "Whisper from " + talks[0].nick;
+                popup.message = nullptr;
+                popup.until = now + 8000;
+            }
+            whispersKnown = waitingNow;
+            again = true;
+        }
+        if (popup.until && now >= popup.until) { popup.until = 0; popup.message = nullptr; again = true; }
+        if (streams.listVersion() != listDrawn) {
+            listDrawn = streams.listVersion();
+            if (panel == STREAMS) {
+                // The chosen one stays chosen when the order changes.
+                Channel on = size_t(choice) < channels.size() ? channels[size_t(choice)] : Channel();
+                channels = streams.list();
+                choice = std::min(choice, int(channels.size()) - 1);
+                for (size_t i = 0; i < channels.size(); i++) if (channels[i].id == on.id && channels[i].platform == on.platform) choice = int(i);
+                again = true;
+            }
+        }
+        if (thumbs.version() != thumbsDrawn) { thumbsDrawn = thumbs.version(); if (panel == STREAMS) again = true; }
+        if (poll && !poll->ended && Chat::clockNow() / 1000 != pollSecond) { pollSecond = Chat::clockNow() / 1000; again = columnAgain = true; }
         if (streams.changed(showVersion, show)) again = true;
         if (emotes.version() != emotesDrawn) { emotesDrawn = emotes.version(); again = columnAgain = true; }
         if (panel == WRITING) {
@@ -707,48 +1036,51 @@ int main(int argc, char** argv) {
         if (!again) { SDL_Delay(4); continue; }
         again = false;
 
-        const int wide = chatOn ? W - SIDE : W, high = chatOn ? wide * 9 / 16 : H;
-        if (chatOn) canvas.fill(0, high, wide, H - high, BACK);
+        const int side = look.side(), wide = chatOn ? W - side : W, high = chatOn ? wide * 9 / 16 : H;
+        // Everything but chat is drawn on this part of the screen.
+        Canvas stage{canvas.dots + (chatOn && look.left ? side * 4 : 0), wide, H, canvas.pitch};
+        if (chatOn) stage.fill(0, high, wide, H - high, BACK);
         if (picture && !paused) {
             int w = picture->w, h = picture->h, x = std::max(0, (wide - w) / 2), y = std::max(0, (high - h) / 2);
-            if (w < wide || h < high) canvas.fill(0, 0, wide, high, Colour{0, 0, 0});
-            canvas.copy(picture->frame->data[0], picture->frame->linesize[0], x, y, std::min(w, wide), std::min(h, high));
+            if (w < wide || h < high) stage.fill(0, 0, wide, high, Colour{0, 0, 0});
+            stage.copy(picture->frame->data[0], picture->frame->linesize[0], x, y, std::min(w, wide), std::min(h, high));
         } else {
-            canvas.fill(0, 0, wide, high, CARD);
+            stage.fill(0, 0, wide, high, CARD);
         }
         std::string middle = paused ? "Paused" : !show.status.empty() ? show.status : waiting ? "Loading..." : "";
         if (!middle.empty()) {
             int size = 40, long_ = text.width(middle, size, true), x = (wide - long_) / 2, y = high / 2 - 30;
-            if (picture && !paused) canvas.rounded(x - 36, y - 18, long_ + 72, 90, 24, Colour{0, 0, 0, 170});
-            text.draw(canvas, x, y, middle, size, WHITE, true);
+            if (picture && !paused) stage.rounded(x - 36, y - 18, long_ + 72, 90, 24, Colour{0, 0, 0, 170});
+            text.draw(stage, x, y, middle, size, WHITE, true);
             if (paused) {
                 std::string hint = "✕  Go back to live";
-                text.draw(canvas, (wide - text.width(hint, 26)) / 2, y + 64, hint, 26, QUIET);
+                text.draw(stage, (wide - text.width(hint, 26)) / 2, y + 64, hint, 26, QUIET);
             } else if (!show.live && show.status.find("offline") != std::string::npos) {
                 std::string hint = "It will start by itself when the stream does.   ◀ ▶  See what chat is watching";
-                text.draw(canvas, (wide - text.width(hint, 26)) / 2, y + 64, hint, 26, QUIET);
+                text.draw(stage, (wide - text.width(hint, 26)) / 2, y + 64, hint, 26, QUIET);
             }
         }
 
         // The name, title and buttons: always under the video, or over it for a moment.
         if (chatOn || info) {
             int x = 48, y = chatOn ? high + 34 : H - 224, room = wide - 96;
-            if (!chatOn) canvas.fill(0, H - 250, W, 250, Colour{BACK.r, BACK.g, BACK.b, 215});
+            if (!chatOn) stage.fill(0, H - 250, W, 250, Colour{BACK.r, BACK.g, BACK.b, 215});
             int right = x;
             if (show.live) {
-                canvas.rounded(x, y + 6, 84, 40, 10, LIVE);
-                text.draw(canvas, x + 16, y + 10, "LIVE", 24, WHITE, true);
+                stage.rounded(x, y + 6, 84, 40, 10, LIVE);
+                text.draw(stage, x + 16, y + 10, "LIVE", 24, WHITE, true);
                 right += 104;
             }
-            right = text.draw(canvas, right, y, show.name.empty() ? "DGG" : show.name, 38, WHITE, true);
+            right = text.draw(stage, right, y, show.name.empty() ? "DGG" : show.name, 38, WHITE, true);
             if (show.live) {
                 std::string facts = grouped(show.viewers) + " watching on Kick" + (show.height > 1 ? "   " + std::to_string(show.height) + "p" : "");
-                text.draw(canvas, right + 28, y + 11, facts, 26, QUIET);
+                text.draw(stage, right + 28, y + 11, facts, 26, QUIET);
             }
-            text.draw(canvas, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
-            std::string help = std::string(paused ? "✕ Play" : "✕ Pause") + "     △ " + (chatOn ? "Hide chat" : "Show chat") + "     □ Quality     R1 " + (login == Chat::View::In ? "Write" : "Log in") + "     ◀ ▶ Channel" +
-                (chatOn ? "     ▲ ▼ Scroll chat" : "") + "     Options  Close";
-            text.draw(canvas, x, y + 132, text.fit(help, 24, room), 24, QUIET);
+            text.draw(stage, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
+            int news = int(mentionsKnown - mentionsRead) + unread();
+            std::string help = std::string(paused ? "✕ Play" : "✕ Pause") + "     L1 Menu" + (news ? " (" + std::to_string(news) + " new)" : "") + "     R1 " + (login == Chat::View::In ? "Write" : "Log in") + "     ◀ ▶ Streams     " +
+                (chatOn ? "▲ Reply     △ Hide chat" : "△ Show chat") + "     □ Quality     Options  Close";
+            text.draw(stage, x, y + 132, text.fit(help, 24, room), 24, QUIET);
         }
         if (chatOn) {
             if (columnAgain) {
@@ -757,6 +1089,7 @@ int main(int argc, char** argv) {
 #ifdef DIAG
                 Uint64 from = SDL_GetPerformanceCounter();
 #endif
+                Canvas columnPage{columnDots.data(), side, H, side * 4};
                 column.draw(columnPage, 0);
 #ifdef DIAG
                 static double total = 0, most = 0;
@@ -766,49 +1099,184 @@ int main(int argc, char** argv) {
                 if (++count == 100) { logLine("chat drawn 100 times: %.2f ms each, slowest %.2f ms", total / 100, most); total = most = 0; count = 0; }
 #endif
             }
-            canvas.copy(columnDots.data(), SIDE * 4, W - SIDE, 0, SIDE, H);
+            canvas.copy(columnDots.data(), side * 4, look.left ? 0 : W - side, 0, side, H);
         }
         if (panel == QUALITY && show.sizes.empty()) showPanel(NOTHING);
         if (panel == QUALITY) {
             int count = int(show.sizes.size()), tall = 150 + count * 68, x = (wide - 480) / 2, y = std::max(20, (high - tall) / 2);
             choice = std::min(choice, count - 1);
-            canvas.rounded(x, y, 480, tall, 24, BAR);
-            text.draw(canvas, x + 36, y + 24, "Picture quality", 34, WHITE, true);
+            stage.rounded(x, y, 480, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Picture quality", 34, WHITE, true);
             for (int i = 0; i < count; i++) {
                 int at = y + 88 + i * 68;
                 bool on = i == choice;
-                canvas.rounded(x + 24, at, 432, 60, 14, on ? ACCENT : CARD);
-                text.draw(canvas, x + 48, at + 9, std::to_string(show.sizes[size_t(i)]) + "p", 30, on ? BACK : WHITE, true);
-                if (show.sizes[size_t(i)] == show.height) text.draw(canvas, x + 432 - text.width("Playing", 24), at + 14, "Playing", 24, on ? BACK : QUIET);
+                stage.rounded(x + 24, at, 432, 60, 14, on ? ACCENT : CARD);
+                text.draw(stage, x + 48, at + 9, std::to_string(show.sizes[size_t(i)]) + "p", 30, on ? BACK : WHITE, true);
+                if (show.sizes[size_t(i)] == show.height) text.draw(stage, x + 432 - text.width("Playing", 24), at + 14, "Playing", 24, on ? BACK : QUIET);
             }
-            text.draw(canvas, x + 36, y + tall - 48, "✕ Choose     ○ Close", 24, QUIET);
+            text.draw(stage, x + 36, y + tall - 48, "✕ Choose     ○ Close", 24, QUIET);
+        } else if (panel == MENU) {
+            const auto items = menu();
+            int count = int(items.size()), tall = 158 + count * 68, x = (wide - 720) / 2, y = std::max(16, (high - tall) / 2);
+            choice = std::min(choice, count - 1);
+            stage.rounded(x, y, 720, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Menu", 34, WHITE, true);
+            for (int i = 0; i < count; i++) {
+                int at = y + 88 + i * 68;
+                stage.rounded(x + 24, at, 672, 60, 14, i == choice ? ACCENT : CARD);
+                text.draw(stage, x + 48, at + 9, items[size_t(i)].second, 30, i == choice ? BACK : WHITE, true);
+            }
+            text.draw(stage, x + 36, y + tall - 52, "✕ Choose     ○ Close", 24, QUIET);
+        } else if (panel == STREAMS) {
+            int count = int(channels.size()), rows = std::min(5, count), wideCard = 1200, tall = 158 + rows * 154, x = (wide - wideCard) / 2, y = std::max(16, (H - tall) / 2);
+            choice = std::min(choice, count - 1);
+            int from = std::max(0, std::min(choice - rows / 2, count - rows));
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "What chat is watching", 34, WHITE, true);
+            std::string many = count > rows ? std::to_string(choice + 1) + " of " + std::to_string(count) : "";
+            text.draw(stage, x + wideCard - 36 - text.width(many, 24), y + 32, many, 24, QUIET);
+            for (int i = from; i < from + rows; i++) {
+                const Channel& c = channels[size_t(i)];
+                bool on = i == choice, playing = c.playable() && c.id == show.channel;
+                int at = y + 88 + (i - from) * 154, px = x + 34, tx = x + 34 + Thumbs::WIDE + 24, room = x + wideCard - 48 - tx;
+                stage.rounded(x + 24, at, wideCard - 48, 146, 14, on ? ACCENT : CARD);
+                stage.fill(px, at + 10, Thumbs::WIDE, Thumbs::HIGH, RAISED);
+                if (c.live && !c.picture.empty()) if (auto dots = thumbs.get(c.picture)) stage.copy(dots->data(), Thumbs::WIDE * 4, px, at + 10, Thumbs::WIDE, Thumbs::HIGH);
+                std::string from = grouped(c.watchers) + " from chat";
+                int end = text.width(from, 30, true);
+                text.draw(stage, tx + room - end, at + 12, from, 30, on ? BACK : c.watchers ? GOLD : QUIET, true);
+                text.draw(stage, tx, at + 12, text.fit(c.name, 32, room - end - 24, true), 32, on ? BACK : c.playable() ? WHITE : QUIET, true);
+                text.draw(stage, tx, at + 58, text.fit(c.title, 25, room), 25, on ? BACK : WHITE);
+                std::string site = c.platform;
+                site[0] = char(std::toupper(static_cast<unsigned char>(site[0])));
+                std::string facts = !c.live ? "Offline" : (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
+                text.draw(stage, tx, at + 98, facts, 23, on ? BACK : QUIET);
+            }
+            text.draw(stage, x + 36, y + tall - 54, "✕ Watch     ○ Close", 24, QUIET);
+        } else if (panel == MENTIONS || panel == TALKS) {
+            bool names = panel == MENTIONS;
+            int count = int(names ? mentions.size() : talks.size()), wideCard = 1100, tall = 940, x = (wide - wideCard) / 2, y = 70, end = y + tall - 72;
+            choice = std::max(0, std::min(choice, count - 1));
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, names ? "Messages with your name" : "Whispers", 34, WHITE, true);
+            if (!count) {
+                std::string none = login != Chat::View::In ? "Log in first: press ○, then R1." : names ? "Nobody has said your name yet." : "No whispers since DGG opened.";
+                text.draw(stage, x + 36, y + 110, none, 30, QUIET);
+                if (login == Chat::View::In && !names) text.draw(stage, x + 36, y + 156, "Older ones are on destiny.gg. To write one, choose a message in chat and press □.", 26, QUIET);
+            }
+            auto item = [&](int i) {
+                if (names) return *mentions[mentions.size() - 1 - size_t(i)];
+                const Talk& t = talks[size_t(i)];
+                Message m;
+                m.nick = t.nick;
+                m.subscriber = t.unread > 0;
+                m.text = t.lines.empty() ? "" : (t.lines.back().mine ? "You: " : "") + t.lines.back().text;
+                return m;
+            };
+            auto tallOf = [&](int i) { return column.block(stage, item(i), 0, 0, wideCard - 110, 3, 27, false) + 60; };
+            // Starts far enough down that the chosen one fits.
+            int first = choice, used = count ? tallOf(choice) + 10 : 0;
+            while (first > 0 && used + tallOf(first - 1) + 10 <= end - y - 92) used += tallOf(--first) + 10;
+            for (int i = first, at = y + 92; i < count; i++) {
+                int one = tallOf(i);
+                if (at + one > end) break;
+                stage.rounded(x + 24, at, wideCard - 48, one, 14, i == choice ? MINE : CARD);
+                if (i == choice) stage.rounded(x + 24, at, 8, one, 4, ACCENT);
+                std::string note = names ? ago(mentions[mentions.size() - 1 - size_t(i)]->when) : ago(talks[size_t(i)].lines.empty() ? 0 : talks[size_t(i)].lines.back().when) + (talks[size_t(i)].unread ? "     " + std::to_string(talks[size_t(i)].unread) + " new" : "");
+                text.draw(stage, x + 52, at + 10, note, 20, !names && talks[size_t(i)].unread ? GOLD : QUIET);
+                column.block(stage, item(i), x + 52, at + 40, wideCard - 110, 3, 27);
+                at += one + 10;
+            }
+            text.draw(stage, x + 36, y + tall - 54, std::string(count ? (names ? "✕ Reply     " : "✕ Open     ") : "") + "○ Close", 24, QUIET);
+        } else if (panel == TALK) {
+            int wideCard = 1100, tall = 940, x = (wide - wideCard) / 2, y = 70, room = 760;
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Whispers with " + talkWith, 34, WHITE, true);
+            const Talk* with = nullptr;
+            for (const Talk& t : talks) if (t.nick == talkWith) with = &t;
+            int at = y + tall - 80;
+            for (size_t i = with ? with->lines.size() : 0; i-- > 0;) {
+                const Whisper& w = with->lines[i];
+                Message m;
+                m.text = w.text;
+                std::string under = w.state == Whisper::Failed ? "Not sent" : w.state == Whisper::Sending ? "Sending..." : ago(w.when);
+                int one = column.block(stage, m, 0, 0, room, 12, 28, false) + 54;
+                at -= one + 10;
+                if (at < y + 84) break;
+                int left = w.mine ? x + wideCard - 36 - room - 40 : x + 36;
+                stage.rounded(left, at, room + 40, one, 16, w.mine ? MINE : CARD);
+                column.block(stage, m, left + 20, at + 12, room, 12, 28);
+                text.draw(stage, left + 20, at + one - 34, under, 19, w.state == Whisper::Failed ? LIVE : QUIET);
+            }
+            text.draw(stage, x + 36, y + tall - 54, "✕ Write     ○ Back", 24, QUIET);
+        } else if (panel == SETTINGS) {
+            const char* names[4] = {"Chat is on the", "Chat width", "Text size", "Pop-ups"};
+            const char* sides[] = {"Right", "Left"};
+            const char* widths[] = {"Narrow", "Normal", "Wide"};
+            const char* sizesOf[] = {"Small", "Normal", "Large", "Very large"};
+            const char* pops[] = {"Off", "On"};
+            const char* values[4] = {sides[look.left], widths[look.width], sizesOf[look.size], pops[look.popups]};
+            int tall = 158 + 4 * 76 + 36, x = (wide - 820) / 2, y = std::max(16, (high - tall) / 2);
+            stage.rounded(x, y, 820, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Chat settings", 34, WHITE, true);
+            for (int i = 0; i < 4; i++) {
+                bool on = i == choice % 4;
+                int at = y + 88 + i * 76;
+                stage.rounded(x + 24, at, 772, 68, 14, on ? ACCENT : CARD);
+                text.draw(stage, x + 48, at + 13, names[i], 30, on ? BACK : WHITE, true);
+                std::string value = on ? std::string("◀  ") + values[i] + "  ▶" : values[i];
+                text.draw(stage, x + 772 - text.width(value, 30), at + 13, value, 30, on ? BACK : QUIET);
+            }
+            text.draw(stage, x + 36, y + 88 + 4 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
+            text.draw(stage, x + 36, y + tall - 50, "◀ ▶ Change     ○ Close", 24, QUIET);
+        } else if (panel == VOTING && poll) {
+            int count = int(poll->options.size()), wideCard = 1000, step = std::min(76, 700 / count);
+            choice = std::min(choice, count - 1);
+            Message asked;
+            asked.kind = Message::Special;
+            asked.text = poll->question;
+            int question = column.block(stage, asked, 0, 0, wideCard - 72, 3, 32, false);
+            int tall = 90 + question + count * step + 70, x = (wide - wideCard) / 2, y = std::max(16, (H - tall) / 2);
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, poll->ended ? "POLL ENDED" : "POLL", 22, GOLD, true);
+            column.block(stage, asked, x + 36, y + 62, wideCard - 72, 3, 32);
+            for (int i = 0; i < count; i++) column.pollRow(stage, *poll, size_t(i), x + 24, y + 78 + question + i * step, wideCard - 48, step - 8, 28, i == choice && !poll->ended && !poll->mine);
+            text.draw(stage, x + 36, y + tall - 50, std::string(poll->ended || poll->mine || !poll->canVote ? "" : "✕ Vote     ") + "○ Close     " + grouped(poll->total) + (poll->total == 1 ? " vote" : " votes") + (poll->hidden ? "     Results come at the end" : ""), 24, QUIET);
         } else if (panel == WRITING) {
             const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
-            keyboard.draw(canvas, text, 0, H - Keyboard::HIGH, W - SIDE, me, colours);
+            keyboard.draw(stage, text, 0, H - Keyboard::HIGH, wide, whisperTo.empty() ? "Chatting as " + me : "Whisper to " + whisperTo, !whisperTo.empty(), colours);
         } else if (panel == PHONE) {
             Phone::View page = phone.view();
             bool in = login == Chat::View::In;
             int x = (wide - 1080) / 2, y = 150;
-            canvas.rounded(x, y, 1080, 640, 24, BAR);
-            text.draw(canvas, x + 48, y + 36, in ? "Chat on your phone or laptop" : "Log in to chat", 42, WHITE, true);
-            if (page.address.empty()) text.draw(canvas, x + 48, y + 130, "The page for your phone couldn't start. Close this and try again.", 28, WHITE);
+            stage.rounded(x, y, 1080, 640, 24, BAR);
+            text.draw(stage, x + 48, y + 36, in ? "Chat on your phone or laptop" : "Log in to chat", 42, WHITE, true);
+            if (page.address.empty()) text.draw(stage, x + 48, y + 130, "The page for your phone couldn't start. Close this and try again.", 28, WHITE);
             else {
-                text.draw(canvas, x + 48, y + 116, "1   On a phone or laptop on the same Wi-Fi, open this in the browser:", 28, QUIET);
-                text.draw(canvas, x + 92, y + 158, "http://" + page.address, 44, ACCENT, true);
-                text.draw(canvas, x + 48, y + 242, "2   Type this code there:", 28, QUIET);
-                text.draw(canvas, x + 92, y + 284, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
-                text.draw(canvas, x + 48, y + 376, in ? "3   Live chat opens there. It keeps working after you close this." : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
-                if (!in) text.draw(canvas, x + 92, y + 416, "Paste it into the page that opened.", 28, QUIET);
+                text.draw(stage, x + 48, y + 116, "1   On a phone or laptop on the same Wi-Fi, open this in the browser:", 28, QUIET);
+                text.draw(stage, x + 92, y + 158, "http://" + page.address, 44, ACCENT, true);
+                text.draw(stage, x + 48, y + 242, "2   Type this code there:", 28, QUIET);
+                text.draw(stage, x + 92, y + 284, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
+                text.draw(stage, x + 48, y + 376, in ? "3   Live chat opens there. It keeps working after you close this." : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
+                if (!in) text.draw(stage, x + 92, y + 416, "Paste it into the page that opened.", 28, QUIET);
             }
             std::string state = in ? (page.joined ? "Connected. " : "") + std::string("Logged in as ") + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
                 chatReady ? (page.joined ? "Connected. Waiting for your key..." : "Waiting for your phone or laptop...") : "Connecting to chat...";
-            text.draw(canvas, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
-            text.draw(canvas, x + 48, y + 572, "○ Close", 24, QUIET);
+            text.draw(stage, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
+            text.draw(stage, x + 48, y + 572, "○ Close", 24, QUIET);
+        }
+        if (popup.until) {
+            const int room = 560;
+            int body = popup.message ? column.block(stage, *popup.message, 0, 0, room, 4, 27, false) + 10 : 0, tall = 64 + body, x = wide - room - 48 - 32, y = 32;
+            stage.rounded(x, y, room + 48, tall, 18, RAISED);
+            stage.rounded(x, y, 8, tall, 4, ACCENT);
+            text.draw(stage, x + 24, y + 14, text.fit(popup.title, 24, room, true), 24, GOLD, true);
+            if (popup.message) column.block(stage, *popup.message, x + 24, y + 54, room, 4, 27);
         }
         if (!notice.empty() && !asking) {
             int long_ = text.width(notice, 30, true), x = std::max(20, (wide - long_) / 2);
-            canvas.rounded(x - 32, 48, long_ + 64, 76, 22, RAISED);
-            text.draw(canvas, x, 64, notice, 30, WHITE, true);
+            stage.rounded(x - 32, 48, long_ + 64, 76, 22, RAISED);
+            text.draw(stage, x, 64, notice, 30, WHITE, true);
         }
         if (asking) {
             std::string ask = "Press Options again to close DGG";
@@ -832,6 +1300,7 @@ int main(int argc, char** argv) {
     logLine("Closing: %d pictures shown, %d skipped, sound level %.2f", player.shown.load(), player.dropped.load(), player.soundLevel());
     phone.stop();
     emotes.stop();
+    thumbs.stop();
     streams.stop();
     chat.stop();
     last = nullptr;

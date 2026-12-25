@@ -7,8 +7,11 @@
 #include <vector>
 
 struct Channel {
-    std::string id, name;
-    int watchers = 0;
+    std::string id, name, platform = "kick", title, picture;
+    /** People from chat watching it here, and everyone watching it. */
+    int watchers = 0, viewers = 0;
+    bool live = true;
+    bool playable() const { return platform == "kick"; }
 };
 
 /** Finds out who is live on Kick, and keeps [Player] supplied with the right video address. */
@@ -27,18 +30,23 @@ public:
     };
     bool changed(unsigned& version, View& view);
 
-    /** To the next or previous channel: Destiny first, then what chat is watching on Kick. */
-    void step(int by);
+    /** What chat is watching, the most watched first. Destiny comes before it while live, and after it otherwise. */
+    std::vector<Channel> list();
+    /** Goes up when the list changes. */
+    unsigned listVersion() const { return listed; }
+    void choose(const Channel& next);
     /** Uses the biggest picture that is no taller than this. */
     void quality(int height);
     /** Starts again at the live moment. */
     void restart();
-    /** Stays silent until [restart] or [step], even if a stream starts. */
+    /** Stays silent until [restart] or [choose], even if a stream starts. */
     void pause();
+
+    /** For tests too: one message from the site's list of streams. */
+    void embeds(const std::string& text);
 
 private:
     void follow();
-    void embeds(const std::string& text);
     void update(const char* status);
     void wake();
 
@@ -46,7 +54,9 @@ private:
     std::mutex lock;
     std::condition_variable turned;
     View view;
-    std::vector<Channel> channels{{"destiny", "Destiny", 0}};
+    std::vector<Channel> channels;
+    Channel destiny;
+    std::atomic<unsigned> listed{1};
     unsigned version = 1, wish = 1;
     int limit = 1080;
     bool held = false;
