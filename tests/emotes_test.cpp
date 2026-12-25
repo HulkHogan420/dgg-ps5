@@ -55,7 +55,7 @@ int main(int, char** argv) {
         x += e->w + 10;
     }
     std::printf("%zu shown, %zu move, %zu MB in all, biggest %zu KB; not shown:%s\n", here, moving, bytes >> 20, most >> 10, missing.c_str());
-    check(all.size() - here <= 4, "all but the 4 AVIF ones");
+    check(here == all.size() && missing.empty(), "every emote shows");
     // Damaged files must only fail.
     std::string file;
     int tried = 0;

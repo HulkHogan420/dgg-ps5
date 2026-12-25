@@ -31,7 +31,7 @@ With the PS5's FTP server and ShadowMount running:
 The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
 
 ## Can't do yet
-YouTube-only streams, the four emotes that only come as AVIF pictures, votes and whispers.
+YouTube-only streams, votes and whispers.
 
 ## Building
 `tools/build-tile.sh` makes the tile app, using the packing tools from ps5-native-app-boilerplate (GPL-3.0) in `../ps5-template`. `tools/build.sh` makes a version for the websrv launcher. `tools/build.sh laptop` makes a copy for testing on this computer.

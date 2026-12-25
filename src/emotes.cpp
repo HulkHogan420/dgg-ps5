@@ -46,6 +46,12 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
     // Only the resting look counts, not what happens when a mouse points at it.
     std::map<std::string, std::string> rules;
     for (size_t at = css.find(".emote."); at != std::string::npos; at = css.find(".emote.", at + 1)) {
+        // Ignore rules that only apply in special places, like messages from one user or when another emote is present.
+        size_t line = css.rfind('\n', at);
+        bool alone = line == std::string::npos || css.find_first_not_of(" \t\r", line + 1) == at;
+        size_t before = at;
+        while (before && std::isspace((unsigned char)css[before - 1])) before--;
+        if (!alone && !(before && css[before - 1] == '}')) continue;
         size_t end = at + 7;
         while (end < css.size() && (std::isalnum((unsigned char)css[end]) || css[end] == '_' || css[end] == '-')) end++;
         size_t open = css.find_first_not_of(" \t\r\n", end);
@@ -155,11 +161,163 @@ static bool animatedWebP(const Emote& e, const std::string& file, bool still, Em
     return !to.frames.empty();
 }
 
+struct Memory { const std::string& file; size_t at; };
+
+static int readMemory(void* p, uint8_t* to, int size) {
+    auto* s = static_cast<Memory*>(p);
+    size_t n = std::min(size_t(size), s->file.size() - s->at);
+    if (!n) return AVERROR_EOF;
+    std::memcpy(to, s->file.data() + s->at, n);
+    s->at += n;
+    return int(n);
+}
+
+/** AVIF has an AV1 picture in an ISO media file, with a second track for see-through parts. */
+static bool avif(const Emote& e, const std::string& file, bool still, EmotePicture& to) {
+    Memory source{file, 0};
+    AVIOContext* io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, nullptr);
+    AVFormatContext* format = avformat_alloc_context();
+    if (!io || !format) {
+        if (io) { av_freep(&io->buffer); avio_context_free(&io); }
+        avformat_free_context(format);
+        return false;
+    }
+    format->pb = io;
+    format->flags |= AVFMT_FLAG_CUSTOM_IO;
+    bool good = avformat_open_input(&format, "", nullptr, nullptr) >= 0 && avformat_find_stream_info(format, nullptr) >= 0;
+    int primary = -1, alphaTrack = -1;
+    if (good) {
+        for (unsigned i = 0; i < format->nb_streams; i++) {
+            const AVCodecParameters* par = format->streams[i]->codecpar;
+            if (par->codec_id != AV_CODEC_ID_AV1 || par->width < 1 || par->height < 1) continue;
+            if (primary < 0 && par->format != AV_PIX_FMT_GRAY8) primary = int(i);
+            else if (alphaTrack < 0 && par->format == AV_PIX_FMT_GRAY8) alphaTrack = int(i);
+        }
+        if (primary < 0 && format->nb_streams) primary = 0;
+    }
+    auto openDecoder = [&](int index) -> AVCodecContext* {
+        if (index < 0) return nullptr;
+        const AVCodec* codec = avcodec_find_decoder(format->streams[index]->codecpar->codec_id);
+        AVCodecContext* context = codec ? avcodec_alloc_context3(codec) : nullptr;
+        if (!context) return nullptr;
+        context->thread_count = 1;
+        context->max_pixels = 16384 * 1024;
+        if (avcodec_parameters_to_context(context, format->streams[index]->codecpar) < 0 || avcodec_open2(context, codec, nullptr) < 0) {
+            avcodec_free_context(&context);
+            return nullptr;
+        }
+        return context;
+    };
+    AVCodecContext* colour = good && primary >= 0 ? openDecoder(primary) : nullptr;
+    AVCodecContext* alpha = good && alphaTrack >= 0 ? openDecoder(alphaTrack) : nullptr;
+    good = good && colour;
+    std::vector<AVFrame*> colourFrames, alphaFrames;
+    AVPacket* packet = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    good = good && packet && frame;
+    int limit = still ? 1 : MOST_FRAMES;
+    auto drain = [&](AVCodecContext* decoder, std::vector<AVFrame*>& into) {
+        while (good && int(into.size()) < limit && avcodec_receive_frame(decoder, frame) >= 0) {
+            AVFrame* kept = av_frame_clone(frame);
+            av_frame_unref(frame);
+            if (!kept) { good = false; break; }
+            into.push_back(kept);
+        }
+    };
+    if (good) {
+        while (int(colourFrames.size()) < limit && av_read_frame(format, packet) >= 0) {
+            AVCodecContext* into = packet->stream_index == primary ? colour : packet->stream_index == alphaTrack ? alpha : nullptr;
+            if (into && avcodec_send_packet(into, packet) >= 0) drain(into, into == colour ? colourFrames : alphaFrames);
+            av_packet_unref(packet);
+        }
+        if (good && int(colourFrames.size()) < limit) {
+            avcodec_send_packet(colour, nullptr);
+            drain(colour, colourFrames);
+        }
+        if (good && alpha && int(alphaFrames.size()) < limit && int(colourFrames.size()) >= int(alphaFrames.size())) {
+            avcodec_send_packet(alpha, nullptr);
+            drain(alpha, alphaFrames);
+        }
+    }
+    // Colour and see-through tracks are separate AV1 streams; join them into one picture again.
+    auto joinedFrame = [](const AVFrame* colourFrame, const AVFrame* alphaFrame, AVFrame& joined) -> const AVFrame* {
+        if (!alphaFrame || !alphaFrame->data[0]) return colourFrame;
+        AVPixelFormat withAlpha = AV_PIX_FMT_NONE;
+        switch (colourFrame->format) {
+            case AV_PIX_FMT_YUV420P: withAlpha = AV_PIX_FMT_YUVA420P; break;
+            case AV_PIX_FMT_YUV422P: withAlpha = AV_PIX_FMT_YUVA422P; break;
+            case AV_PIX_FMT_YUV444P: withAlpha = AV_PIX_FMT_YUVA444P; break;
+            case AV_PIX_FMT_GBRP: withAlpha = AV_PIX_FMT_GBRAP; break;
+            default: return colourFrame;
+        }
+        joined = AVFrame{};
+        joined.width = colourFrame->width;
+        joined.height = colourFrame->height;
+        joined.format = withAlpha;
+        for (int p = 0; p < 3; p++) {
+            joined.data[p] = colourFrame->data[p];
+            joined.linesize[p] = colourFrame->linesize[p];
+        }
+        joined.data[3] = alphaFrame->data[0];
+        joined.linesize[3] = alphaFrame->linesize[0];
+        return &joined;
+    };
+    if (good && colourFrames.size() > 1) {
+        // An AVIF image sequence gives a whole frame at a time, with its own timing.
+        const AVStream* track = format->streams[primary];
+        std::vector<int64_t> times;
+        int64_t base = colourFrames[0]->pts != AV_NOPTS_VALUE ? colourFrames[0]->pts : 0;
+        for (AVFrame* f : colourFrames) times.push_back((f->pts != AV_NOPTS_VALUE ? f->pts : f->best_effort_timestamp) - base);
+        int last = 0;
+        for (size_t i = 0; i < colourFrames.size() && good; i++) {
+            AVFrame joined{};
+            const AVFrame* alphaFrame = i < alphaFrames.size() && alphaFrames[i]->pts == colourFrames[i]->pts ? alphaFrames[i] : nullptr;
+            const AVFrame* picture = joinedFrame(colourFrames[i], alphaFrame, joined);
+            if (cut(picture, e, 0, 1, to)) {
+                int64_t end = i + 1 < times.size() ? times[i + 1] : times[i] + (i ? times[i] - times[i - 1] : 1);
+                int ms = int(av_rescale_q(end, track->time_base, AVRational{1, 1000}));
+                if (ms <= last) ms = last + 50;
+                to.ends.push_back(last = ms);
+            } else good = false;
+        }
+        to.rest = 0;
+    } else if (good && !colourFrames.empty()) {
+        // A still picture: its frames may be side by side in one very wide image.
+        AVFrame joined{};
+        const AVFrame* picture = joinedFrame(colourFrames[0], alphaFrames.empty() ? nullptr : alphaFrames[0], joined);
+        int count = std::min({e.frames, picture->width / std::max(1, e.width), MOST_FRAMES});
+        int rest = std::max(0, std::min(e.rest, picture->width / std::max(1, e.width) - 1));
+        if (still || count < 2) cut(picture, e, e.frames > 1 ? rest : 0, 1, to);
+        else if (cut(picture, e, 0, count, to)) {
+            for (int i = 1; i <= count; i++) to.ends.push_back(i * e.millis);
+            to.rest = rest;
+            if (rest >= count && cut(picture, e, rest, 1, to)) to.rest = count;
+        }
+    }
+    for (AVFrame* kept : colourFrames) av_frame_free(&kept);
+    for (AVFrame* kept : alphaFrames) av_frame_free(&kept);
+    av_frame_free(&frame);
+    av_packet_free(&packet);
+    avcodec_free_context(&alpha);
+    avcodec_free_context(&colour);
+    if (format) avformat_close_input(&format);
+    if (io) { av_freep(&io->buffer); avio_context_free(&io); }
+    if (!good) { to.frames.clear(); to.ends.clear(); }
+    return !to.frames.empty();
+}
+
 std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& file, bool still) {
     auto out = std::make_shared<EmotePicture>();
     auto starts = [&](const char* s, size_t n) { return file.size() > 16 && !file.compare(0, n, s, n); };
     // Only the still or the animated WebP reader gets the file; the other leaves it alone.
     if (starts("RIFF", 4) && !file.compare(8, 4, "WEBP") && animatedWebP(e, file, still, *out)) return out;
+    if (file.size() > 16 && !file.compare(4, 4, "ftyp")) {
+        uint32_t box = (uint32_t(uint8_t(file[0])) << 24) | (uint32_t(uint8_t(file[1])) << 16) | (uint32_t(uint8_t(file[2])) << 8) | uint8_t(file[3]);
+        bool isAvif = false;
+        for (size_t at = 8; box >= 16 && at + 4 <= box && at + 4 <= file.size(); at += 4)
+            if (!file.compare(at, 4, "avif") || !file.compare(at, 4, "avis")) { isAvif = true; break; }
+        if (isAvif && avif(e, file, still, *out)) return out;
+    }
     bool gif = starts("GIF8", 4);
     AVCodecID kind = gif ? AV_CODEC_ID_GIF : starts("\x89PNG", 4) ? AV_CODEC_ID_PNG : starts("RIFF", 4) ? AV_CODEC_ID_WEBP : AV_CODEC_ID_NONE;
     const AVCodec* codec = kind == AV_CODEC_ID_NONE ? nullptr : avcodec_find_decoder(kind);
@@ -168,7 +326,7 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
     AVFrame* frame = av_frame_alloc();
     AVFormatContext* format = nullptr;
     AVIOContext* io = nullptr;
-    struct Source { const std::string& file; size_t at; } source{file, 0};
+    Memory source{file, 0};
     bool good = context && packet && frame;
     if (good) {
         context->max_pixels = 16384 * 1024;
@@ -176,14 +334,7 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
     }
     if (good && gif) {
         // Comes in many parts, each with its own time.
-        io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, [](void* p, uint8_t* to, int size) {
-            auto* s = static_cast<Source*>(p);
-            size_t n = std::min(size_t(size), s->file.size() - s->at);
-            if (!n) return AVERROR_EOF;
-            std::memcpy(to, s->file.data() + s->at, n);
-            s->at += n;
-            return int(n);
-        }, nullptr, nullptr);
+        io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, nullptr);
         format = avformat_alloc_context();
         if (format) format->pb = io;
         good = io && format && avformat_open_input(&format, "", av_find_input_format("gif"), nullptr) >= 0 && format->nb_streams == 1 &&
