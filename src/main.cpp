@@ -3,6 +3,7 @@
 #include <SDL2/SDL_main.h>
 #include <sys/stat.h>
 #include <algorithm>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
 #include "chat.h"
@@ -16,6 +17,7 @@ extern "C" {
 
 #ifdef __PROSPERO__
 extern "C" int sceSystemServicePowerTick(void);
+extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 #endif
 
 // A test copy can be built to close by itself after this many seconds.
@@ -223,11 +225,15 @@ int main(int argc, char** argv) {
         size_t slash = folder.rfind('/');
         if (!complete() && slash != std::string::npos) folder.erase(slash);
     }
-    for (const char* usual : {".", "/data/homebrew/DGG", "/mnt/usb0/homebrew/DGG", "/mnt/usb1/homebrew/DGG"})
+    for (const char* usual : {".", "/app0", "/data/homebrew/DGG", "/mnt/usb0/homebrew/DGG", "/mnt/usb1/homebrew/DGG"})
         if (!complete()) folder = usual;
-    logOpen(folder + "/dgg.log");
+    // A tile app may not be allowed to write in its own folder.
+    if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
     logLine("DGG 0.1 starting");
     std::string assets = folder + "/assets";
+    logLine("Running from %s", folder.c_str());
+    // A dropped connection must not close the app.
+    std::signal(SIGPIPE, SIG_IGN);
 
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -446,5 +452,8 @@ int main(int argc, char** argv) {
     player.shutdown();
     SDL_Quit();
     logLine("Closed");
+#ifdef TILE
+    sceSystemServiceLoadExec("exit", nullptr);
+#endif
     return 0;
 }

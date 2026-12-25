@@ -1,0 +1,2 @@
+/* Keeps every name inside the app: the packing tool allows no others. */
+{ local: *; };

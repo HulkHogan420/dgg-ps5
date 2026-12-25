@@ -15,14 +15,16 @@ Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Ver
 | Options, twice | Close |
 
 ## Putting it on the PS5
-1. Copy the whole `dist/DGG` folder to `/data/homebrew/` on the PS5, or to a `homebrew` folder on a USB stick.
-2. Start your homebrew launcher (websrv) and pick DGG.
+With the PS5's FTP server and ShadowMount running:
+1. `tools/build-tile.sh` makes the app in `dist/PPSA93947`.
+2. `tools/send.sh <PS5 address>` copies it to `/data/homebrew` and checks the copy.
+3. ShadowMount adds a DGG tile to the home screen by itself.
 
-If something goes wrong, the app writes what happened in `dgg.log` inside that folder.
+The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
 
 ## Can't do yet
 YouTube-only streams, emotes as pictures, logging in and sending messages.
 
 ## Building
-`tools/build.sh` makes the PS5 app. `tools/build.sh laptop` makes a copy for testing on this computer.
+`tools/build-tile.sh` makes the tile app, using the packing tools from ps5-native-app-boilerplate (GPL-3.0) in `../ps5-template`. `tools/build.sh` makes a version for the websrv launcher. `tools/build.sh laptop` makes a copy for testing on this computer.
 The video library inside uses the GPL licence, so sharing the app means sharing its code too.

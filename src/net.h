@@ -5,7 +5,7 @@
 
 /** Writes to dgg.log beside the app. Never pass it whole addresses: some hold keys. */
 void logLine(const char* format, ...) __attribute__((format(printf, 1, 2)));
-void logOpen(const std::string& path);
+bool logOpen(const std::string& path);
 
 /** The folder with the fonts and the list of trusted certificates. */
 void netStart(const std::string& assets);

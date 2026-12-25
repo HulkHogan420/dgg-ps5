@@ -14,7 +14,10 @@ static FILE* logFile;
 static std::mutex logLock;
 static std::string certificates;
 
-void logOpen(const std::string& path) { logFile = std::fopen(path.c_str(), "w"); }
+bool logOpen(const std::string& path) {
+    logFile = std::fopen(path.c_str(), "w");
+    return logFile;
+}
 
 void logLine(const char* format, ...) {
     char text[600];
