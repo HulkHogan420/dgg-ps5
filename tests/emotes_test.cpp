@@ -13,9 +13,13 @@ int main(int, char** argv) {
         {"prefix":"Far","image":[{"url":"https://example.com/a.png","width":40,"height":40}]},{"prefix":"None","image":[]},{},null,
         {"prefix":"Zero","image":[{"url":"https://cdn.destiny.gg/a.png","width":0,"height":0}]},
         {"prefix":"Wide","image":[{"url":"https://cdn.destiny.gg/a.png","width":9000,"height":30}]}])",
-        ".emote.Strip { width: 400px; } .emote.Strip:hover { width: 1px; } .emote.Strip { min-width: 9px; width: 40px; animation: x-anim 2s steps(10) forwards; } .emote. { } .emote.Wide {");
+        ".emote.Two { width: 80px; } .emote.Two { width: 40px; } .emote.Strip { width: 400px; } .emote.Strip:hover { width: 1px; } .emote.Strip { min-width: 9px; width: 40px; animation: x-anim 2s steps(10) forwards; } .emote. { } .emote.Wide {");
     check(list.size() == 2 && list[0].name == "Strip" && list[0].width == 40 && list[0].frames == 10 && list[0].millis == 200 && list[0].rest == 9, "reads a strip of frames");
     check(list.size() == 2 && list[1].width == 150 && list[1].frames == 1, "a very wide picture is kept narrow");
+    auto two = Emotes::read(R"([{"prefix":"Two","image":[{"url":"https://cdn.destiny.gg/a.png","width":80,"height":40}]}])", ".emote.Two { width: 80px; } .emote.Two { width: 40px; }");
+    check(two.size() == 1 && two[0].width == 40 && two[0].frames == 1 && two[0].rest == 0, "one version of an emote that has two");
+    auto hands = Emotes::read(R"([{"prefix":"Hands","image":[{"url":"https://cdn.destiny.gg/a.png","width":320,"height":32}]}])", ".emote.Hands { width: 320px; }\n.text > .emote.Hands { width: 32px; }\n.a .text > .emote.Hands { width: 90px; }\n.text > .emote.B + .emote.Hands { width: 80px; }");
+    check(hands.size() == 1 && hands[0].width == 32, "rules for every chat message count, special places don't");
     check(Emotes::read("{", "}").empty() && Emotes::read("[]", ".emote.A {").empty(), "broken lists give nothing");
 
     Emotes emotes;

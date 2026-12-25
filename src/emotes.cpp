@@ -47,9 +47,12 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
     std::map<std::string, std::string> rules;
     for (size_t at = css.find(".emote."); at != std::string::npos; at = css.find(".emote.", at + 1)) {
         // Ignore rules that only apply in special places, like messages from one user or when another emote is present.
-        size_t line = css.rfind('\n', at);
-        bool alone = line == std::string::npos || css.find_first_not_of(" \t\r", line + 1) == at;
-        size_t before = at;
+        // Every chat message is inside ".text", so rules starting there count too.
+        static const std::string MESSAGE = ".text > ";
+        size_t whole = at >= MESSAGE.size() && !css.compare(at - MESSAGE.size(), MESSAGE.size(), MESSAGE) ? at - MESSAGE.size() : at;
+        size_t line = css.rfind('\n', whole);
+        bool alone = line == std::string::npos || css.find_first_not_of(" \t\r", line + 1) == whole;
+        size_t before = whole;
         while (before && std::isspace((unsigned char)css[before - 1])) before--;
         if (!alone && !(before && css[before - 1] == '}')) continue;
         size_t end = at + 7;
@@ -77,7 +80,9 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
         for (std::sregex_iterator i(rule.begin(), rule.end(), STEPS), none; i != none; ++i) steps = std::max(steps, std::atoi((*i)[1].str().c_str()));
         double shown = 0;
         // The first rule gives the whole strip's size, a later one the size of a single frame.
-        bool strip = pixels(rule, "width", shown) && steps > 1 && std::lround(shown) > 0 && std::lround(shown) * 2 <= full;
+        // Without an animation the frames are other versions of the emote, and only one is shown.
+        bool strip = pixels(rule, "width", shown) && std::lround(shown) > 0 && std::lround(shown) * 2 <= full;
+        e.strip = strip;
         e.width = strip ? int(std::lround(shown)) : std::min(full, e.height * 5);
         int count = strip ? full / e.width : 1;
         std::smatch time;
@@ -112,7 +117,7 @@ static bool cut(const AVFrame* from, const Emote& e, int first, int columns, Emo
     sws_freeContext(convert);
     // See-through dots have odd colours, which would show at the edges once resized.
     for (size_t i = 0; i < size_t(w) * size_t(h); i++) for (int k = 0; k < 3; k++) dots[i * 4 + size_t(k)] = uint8_t(dots[i * 4 + size_t(k)] * dots[i * 4 + 3] / 255);
-    int one = std::min(columns > 1 || first ? e.width : w, w);
+    int one = std::min(e.strip ? e.width : w, w);
     SwsContext* size = sws_getContext(one, h, AV_PIX_FMT_RGBA, e.w, e.h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_ACCURATE_RND, nullptr, nullptr, nullptr);
     if (!size) return false;
     for (int i = first; i < first + columns; i++) {
@@ -287,7 +292,7 @@ static bool avif(const Emote& e, const std::string& file, bool still, EmotePictu
         const AVFrame* picture = joinedFrame(colourFrames[0], alphaFrames.empty() ? nullptr : alphaFrames[0], joined);
         int count = std::min({e.frames, picture->width / std::max(1, e.width), MOST_FRAMES});
         int rest = std::max(0, std::min(e.rest, picture->width / std::max(1, e.width) - 1));
-        if (still || count < 2) cut(picture, e, e.frames > 1 ? rest : 0, 1, to);
+        if (still || count < 2) cut(picture, e, e.strip ? rest : 0, 1, to);
         else if (cut(picture, e, 0, count, to)) {
             for (int i = 1; i <= count; i++) to.ends.push_back(i * e.millis);
             to.rest = rest;
@@ -356,7 +361,7 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
             // Lists can be older than the picture: never read past its edge.
             int count = std::min({e.frames, frame->width / std::max(1, e.width), MOST_FRAMES});
             int rest = std::max(0, std::min(e.rest, frame->width / std::max(1, e.width) - 1));
-            if (still || count < 2) cut(frame, e, e.frames > 1 ? rest : 0, 1, *out);
+            if (still || count < 2) cut(frame, e, e.strip ? rest : 0, 1, *out);
             else if (cut(frame, e, 0, count, *out)) {
                 for (int i = 1; i <= count; i++) out->ends.push_back(i * e.millis);
                 out->rest = rest;

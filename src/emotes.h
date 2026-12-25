@@ -24,6 +24,7 @@ struct Emote {
     std::string name, url;
     /** One frame in the site's picture: some are long strips of frames side by side. */
     int width = 0, height = 0, frames = 1, millis = 1000, rest = 0;
+    bool strip = false;
     /** On the TV. */
     int w = 0, h = 0;
 };
