@@ -29,6 +29,7 @@ LIBS=$("$SDK/bin/prospero-pkg-config" --libs --static sdl2 freetype2 libcurl lib
     --as-needed "$L"/{libkernel,libSceLibcInternal,libSceNet,libSceSystemService,libSceUserService,libScePad,libSceAudioOut,libSceVideoOut,libSceKeyboard,libSceImeDialog}.so
 if llvm-objdump-18 -d --no-show-raw-insn $OUT/pie.elf | grep -qP '\tsyscall'; then echo "A direct system call is left in the app; the PS5 would close it" >&2; exit 1; fi
 $OUT/native-tool link --in $OUT/pie.elf --out $OUT/eboot.elf --stub-dir "$L" --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf
+python3 -I tools/check-tile.py $OUT/eboot.elf
 rm -rf $APP; mkdir -p $APP/sce_sys $APP/sce_module
 $OUT/native-tool self --sign --in $OUT/eboot.elf --out $APP/eboot.bin --magic 0x1D3D154F
 cp $OUT/libc.prx $APP/sce_module/; cp tile/param.json package/sce_sys/icon0.png $APP/sce_sys/; cp -r assets $APP/assets

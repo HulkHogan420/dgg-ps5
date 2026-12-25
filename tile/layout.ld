@@ -3,7 +3,8 @@
  * Copyright (C) 2026 BlackBearReloaded
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
- * Changed for DGG: marks where the error-handling tables begin and end.
+ * Changed for DGG: marks where the error-handling tables begin and end,
+ * and puts .got first in its region.
  *
  * Keeps code, immutable data, RELRO, and writable data in distinct address
  * ranges. The native converter replaces LLVM's generic dynamic metadata.
@@ -42,10 +43,11 @@ SECTIONS {
     .rodata : { *(.rodata .rodata.*) } : ro
 
     . = ALIGN(CONSTANT(MAXPAGESIZE));
+    /* The packing tool takes the start of .got as the start of this whole region. */
+    .got : { *(.got) } : relro
     .data.rel.ro : {
         *(.data.rel.ro .data.rel.ro.*)
     } : relro
-    .got : { *(.got) } : relro
     .got.plt : { *(.got.plt) } : relro
     .preinit_array : {
         PROVIDE_HIDDEN(__preinit_array_start = .);
