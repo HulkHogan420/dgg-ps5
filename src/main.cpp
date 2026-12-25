@@ -132,12 +132,12 @@ public:
             lay(*latest.pinned, size, room - 24, lines);
             const bool more = lines.size() > 4;
             if (more) lines.resize(4);
-            int tall = height(lines, size) + 46 + (more ? 34 : 0);
+            int tall = height(lines, size) + 46 + (more ? 20 : 0);
             to.rounded(left + 12, top + 12, to.w - left - 24, tall, 12, RAISED);
             text.draw(to, left + pad + 4, top + 18, "PINNED", 17, GOLD, true);
             int y = top + 42;
             for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h, 1u << 30); y += height(line, size); }
-            if (more) text.draw(to, left + pad + 4, y + 4, "...   L1  Read it all", 21, ACCENT, true);
+            if (more) text.draw(to, left + pad + 4, y - 8, "...", 24, QUIET, true);
             top += tall + 20;
         }
         if (view.messages.empty()) {
@@ -487,7 +487,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.9 starting");
+    logLine("DGG 1.0 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG

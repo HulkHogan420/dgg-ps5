@@ -1,6 +1,8 @@
 // Opens every DGG emote, checks odd files don't break it, and draws them all on one sheet.
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
 #include "../src/emotes.h"
 #include "../src/net.h"
 #include "../src/text.h"
@@ -65,9 +67,26 @@ int main(int, char** argv) {
     }
     std::printf("%zu shown, %zu move, %zu MB in all, biggest %zu KB; not shown:%s\n", here, moving, bytes >> 20, most >> 10, missing.c_str());
     check(here == all.size() && missing.empty(), "every emote shows");
-    // Damaged files must only fail.
+    // Every type of picture an emote could be, whatever its name says: a red left half and a see-through or white right half.
     std::string file;
     int tried = 0;
+    for (const char* type : {"still.png", "moving.png", "still.gif", "moving.gif", "still.webp", "moving.webp", "still.jpg", "progressive.jpg", "still.bmp", "still.tiff", "still.qoi"}) {
+        std::ifstream in(std::string("tests/pictures/") + type, std::ios::binary);
+        file.assign(std::istreambuf_iterator<char>(in), {});
+        Emote e;
+        e.name = type; e.width = 40; e.height = 30; e.w = 40; e.h = 30;
+        auto p = Emotes::open(e, file, false);
+        const bool moves = !std::strncmp(type, "moving", 6);
+        bool good = p && p->frames.size() == (moves ? 3u : 1u);
+        if (good) {
+            const uint8_t* left = &p->frames[0][size_t(15 * 40 + 8) * 4]; const uint8_t* right = left + 24 * 4;
+            good = left[0] > 220 && left[1] < 40 && left[2] < 40 && left[3] > 250 && (right[3] < 5 || (right[0] > 220 && right[1] > 220 && right[2] > 220));
+            if (moves) good = good && p->ends == std::vector<int>{100, 200, 300} && p->frames[1] != p->frames[0] && p->frames[2] != p->frames[1];
+        }
+        check(good, std::string("opens ") + type);
+        for (size_t cut = 0; cut < file.size(); cut += file.size() / 12 + 1) { Emotes::open(e, file.substr(0, cut), false); std::string odd = file; for (size_t i = cut; i < odd.size(); i += 37) odd[i] ^= char(0x5A); Emotes::open(e, odd, false); }
+    }
+    // Damaged files must only fail.
     for (const auto& n : {all[0], std::string("ALARMA"), std::string("Askers")}) if (auto e = emotes.find(n)) {
         httpGet(e->url, file);
         for (size_t cut = 0; cut < file.size(); cut += file.size() / 12 + 1) { Emotes::open(*e, file.substr(0, cut), false); std::string odd = file; for (size_t i = cut; i < odd.size(); i += 97) odd[i] ^= char(0x5A); Emotes::open(*e, odd, false); tried += 2; }

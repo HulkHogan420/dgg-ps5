@@ -1,6 +1,6 @@
 # DGG for PS5
 
-Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.9.
+Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 1.0.
 
 ## Buttons
 | Button | What it does |

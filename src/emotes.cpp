@@ -177,10 +177,22 @@ static int readMemory(void* p, uint8_t* to, int size) {
     return int(n);
 }
 
+static int64_t seekMemory(void* p, int64_t to, int whence) {
+    auto* s = static_cast<Memory*>(p);
+    if (whence & AVSEEK_SIZE) return int64_t(s->file.size());
+    whence &= ~AVSEEK_FORCE;
+    if (whence == SEEK_CUR) to += int64_t(s->at);
+    else if (whence == SEEK_END) to += int64_t(s->file.size());
+    else if (whence != SEEK_SET) return AVERROR(EINVAL);
+    if (to < 0 || to > int64_t(s->file.size())) return AVERROR(EINVAL);
+    s->at = size_t(to);
+    return to;
+}
+
 /** AVIF has an AV1 picture in an ISO media file, with a second track for see-through parts. */
 static bool avif(const Emote& e, const std::string& file, bool still, EmotePicture& to) {
     Memory source{file, 0};
-    AVIOContext* io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, nullptr);
+    AVIOContext* io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, seekMemory);
     AVFormatContext* format = avformat_alloc_context();
     if (!io || !format) {
         if (io) { av_freep(&io->buffer); avio_context_free(&io); }
@@ -312,6 +324,25 @@ static bool avif(const Emote& e, const std::string& file, bool still, EmotePictu
     return !to.frames.empty();
 }
 
+/** An animated PNG with only the parts that draw it. The reader gives up on notes between a frame's times and its picture. */
+static std::string plainPng(const std::string& file) {
+    std::string out = file.substr(0, 8), times;
+    bool begun = false;
+    for (size_t at = 8; at + 12 <= file.size();) {
+        const auto byte = [&](size_t i) { return size_t(uint8_t(file[at + i])); };
+        const size_t whole = (byte(0) << 24 | byte(1) << 16 | byte(2) << 8 | byte(3)) + 12;
+        if (whole > file.size() - at) break;
+        const std::string name = file.substr(at + 4, 4);
+        if (name == "fcTL" && !begun) times += file.substr(at, whole);
+        else if (name == "IDAT" || name == "fcTL" || name == "fdAT" || name == "IHDR" || name == "acTL" || name == "PLTE" || name == "tRNS" || name == "IEND") {
+            if (name == "IDAT" && !begun) { out += times; begun = true; }
+            out.append(file, at, whole);
+        }
+        at += whole;
+    }
+    return out;
+}
+
 std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& file, bool still) {
     auto out = std::make_shared<EmotePicture>();
     auto starts = [&](const char* s, size_t n) { return file.size() > 16 && !file.compare(0, n, s, n); };
@@ -324,30 +355,39 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
             if (!file.compare(at, 4, "avif") || !file.compare(at, 4, "avis")) { isAvif = true; break; }
         if (isAvif && avif(e, file, still, *out)) return out;
     }
-    bool gif = starts("GIF8", 4);
-    AVCodecID kind = gif ? AV_CODEC_ID_GIF : starts("\x89PNG", 4) ? AV_CODEC_ID_PNG : starts("RIFF", 4) ? AV_CODEC_ID_WEBP : AV_CODEC_ID_NONE;
+    // What the file really is counts, not what its name says. An animated PNG says so before its first picture.
+    AVCodecID kind = AV_CODEC_ID_NONE;
+    if (starts("GIF8", 4)) kind = AV_CODEC_ID_GIF;
+    else if (starts("\x89PNG", 4)) kind = !e.strip && file.find("acTL") < file.find("IDAT") ? AV_CODEC_ID_APNG : AV_CODEC_ID_PNG;
+    else if (starts("RIFF", 4)) kind = AV_CODEC_ID_WEBP;
+    else if (starts("\xFF\xD8\xFF", 3)) kind = AV_CODEC_ID_MJPEG;
+    else if (starts("BM", 2)) kind = AV_CODEC_ID_BMP;
+    else if (starts("II*\0", 4) || starts("MM\0*", 4)) kind = AV_CODEC_ID_TIFF;
+    else if (starts("qoif", 4)) kind = AV_CODEC_ID_QOI;
+    const bool parts = kind == AV_CODEC_ID_GIF || kind == AV_CODEC_ID_APNG;
     const AVCodec* codec = kind == AV_CODEC_ID_NONE ? nullptr : avcodec_find_decoder(kind);
     AVCodecContext* context = codec ? avcodec_alloc_context3(codec) : nullptr;
     AVPacket* packet = av_packet_alloc();
     AVFrame* frame = av_frame_alloc();
     AVFormatContext* format = nullptr;
     AVIOContext* io = nullptr;
-    Memory source{file, 0};
+    const std::string plain = kind == AV_CODEC_ID_APNG ? plainPng(file) : std::string();
+    Memory source{kind == AV_CODEC_ID_APNG ? plain : file, 0};
     bool good = context && packet && frame;
     if (good) {
         context->max_pixels = 16384 * 1024;
         context->thread_count = 1;
     }
-    if (good && gif) {
+    if (good && parts) {
         // Comes in many parts, each with its own time.
-        io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, nullptr);
+        io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, seekMemory);
         format = avformat_alloc_context();
         if (format) format->pb = io;
-        good = io && format && avformat_open_input(&format, "", av_find_input_format("gif"), nullptr) >= 0 && format->nb_streams == 1 &&
+        good = io && format && avformat_open_input(&format, "", av_find_input_format(kind == AV_CODEC_ID_GIF ? "gif" : "apng"), nullptr) >= 0 && format->nb_streams == 1 &&
             avcodec_parameters_to_context(context, format->streams[0]->codecpar) >= 0;
     }
     good = good && avcodec_open2(context, codec, nullptr) >= 0;
-    if (good && gif) {
+    if (good && parts) {
         int time = 0;
         while (int(out->frames.size()) < (still ? 1 : MOST_FRAMES) && av_read_frame(format, packet) >= 0) {
             int lasts = int(av_rescale_q(packet->duration, format->streams[0]->time_base, AVRational{1, 1000}));
@@ -376,6 +416,12 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
     av_frame_free(&frame);
     av_packet_free(&packet);
     avcodec_free_context(&context);
+    if (out->frames.empty() && kind == AV_CODEC_ID_APNG) {
+        // Damaged, or its first picture isn't part of the animation: show it as an ordinary PNG.
+        std::string single = file;
+        single[file.find("acTL")] = 'x';
+        return open(e, single, still);
+    }
     return out->frames.empty() ? nullptr : out;
 }
 
