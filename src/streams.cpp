@@ -143,7 +143,7 @@ static About askYouTube(const std::string& video) {
     about.live = status == "OK" && details["isLive"].yes();
     if (about.live) return about;
     logLine("YouTube says %s", status.c_str());
-    if (status == "LOGIN_REQUIRED" && json["playabilityStatus"]["reason"].str().find("bot") != std::string::npos) about.trouble = "YouTube is asking to prove you're not a bot. Trying again in a moment...";
+    if (status == "LOGIN_REQUIRED" && json["playabilityStatus"]["reason"].str().find("bot") != std::string::npos) about.trouble = "YouTube is checking for bots. Trying again...";
     else if (status == "LOGIN_REQUIRED") about.trouble = "YouTube wants a sign-in for this one, so it can't play here";
     else if (status == "LIVE_STREAM_OFFLINE") about.trouble = "This YouTube stream is offline. It hasn't started yet, or it's over";
     else if (status == "OK") about.trouble = "This is a YouTube video, not a live stream, so it can't play here";
@@ -358,7 +358,7 @@ void Streams::embeds(const std::string& text) {
 
 void Streams::follow() {
     int failures = 0;
-    // Twitch starts every new viewing with an ad, and YouTube grows suspicious of many questions,
+    // Twitch starts every new viewing with an ad, and YouTube needs asking only once,
     // so another size or a pause goes on with the same viewing.
     std::vector<Size> kept;
     std::string keptFor, keptOn, keptThere;
