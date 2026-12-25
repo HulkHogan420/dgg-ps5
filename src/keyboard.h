@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,10 +12,14 @@ public:
     std::string words;
     bool sure = false;
 
-    /** Emote names to offer while a word is being typed. */
-    void offer(std::vector<std::string> next) {
+    /** Words to offer while one is being typed. The last [names] of them are people, the rest emotes. */
+    void offer(std::vector<std::string> next, size_t names = 0) {
+        // The chosen one stays chosen even if it moved.
+        std::string kept = chosen >= 0 ? suggestions[size_t(chosen)] : "";
         suggestions = std::move(next);
-        if (chosen >= int(suggestions.size())) chosen = -1;
+        people = std::min(names, suggestions.size());
+        auto found = std::find(suggestions.begin(), suggestions.end(), kept);
+        chosen = chosen < 0 || found == suggestions.end() ? -1 : int(found - suggestions.begin());
     }
     /** Uses the chosen suggestion, or the first one if none was chosen. */
     void accept() {
@@ -97,15 +102,16 @@ public:
         const int bar = top + 120;
         to.rounded(left + pad, bar, wide - pad * 2, 52, 12, key);
         if (suggestions.empty()) {
-            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, "Type two letters of an emote name for suggestions", 22, quiet);
+            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, "Type two letters of an emote or a name, or @ for names only", 22, quiet);
         } else {
             int at = left + pad + 12;
             for (size_t i = 0; i < suggestions.size(); i++) {
                 bool on = int(i) == chosen;
-                std::string label = text.fit(suggestions[i], 24, 292, true);
+                bool person = i >= suggestions.size() - people;
+                std::string label = text.fit((person ? "@" : "") + suggestions[i], 24, 292, true);
                 int width = text.width(label, 24, true) + 28;
                 to.rounded(at, bar + 4, width, 44, 10, on ? accent : back);
-                text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? back : white, true);
+                text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? back : person ? accent : white, true);
                 at += width + 10;
             }
         }
@@ -143,4 +149,5 @@ private:
     int row = 1, column = 0, chosen = -1;
     bool shift = false, signs = false;
     std::vector<std::string> suggestions;
+    size_t people = 0;
 };

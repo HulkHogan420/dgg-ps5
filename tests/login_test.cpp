@@ -21,6 +21,7 @@ int main() {
     phone.onSay = [&](const std::string& t) { said = t; return std::string(); };
     phone.onChat = [&](const std::string&, unsigned after) { return "CHAT" + std::to_string(after); };
     phone.onEmotes = [&] { return std::string("EMOTES"); };
+    phone.onPeople = [&] { return std::string("PEOPLE"); };
     phone.onSecret = [&](const std::string& s) { kept = s; };
     phone.start("");
     check(has(phone.answer(post("/pair", "code=")), "403") && kept == "unset", "closed panel: an empty code opens nothing");
@@ -29,7 +30,7 @@ int main() {
     check(code.size() == 6 && !phone.view().address.empty(), "has an address and a 6 digit code");
     std::string wrong = code == "000000" ? "000001" : "000000";
     check(has(phone.answer(get("/")), "200 OK") && !has(phone.answer(get("/")) + phone.answer(get("/app.js")), code.c_str()), "the page opens and doesn't give the code away");
-    for (const char* p : {"/chat?after=0", "/emotes"}) check(has(phone.answer(get(p)), "401") && has(phone.answer(get(p, std::string(32, 'a'))), "401"), "strangers can't read");
+    for (const char* p : {"/chat?after=0", "/emotes", "/people"}) check(has(phone.answer(get(p)), "401") && has(phone.answer(get(p, std::string(32, 'a'))), "401"), "strangers can't read");
     phone.answer(post("/say", "text=hi")); phone.answer(post("/key", "key=abc")); phone.answer(post("/say", "text=hi", std::string(32, 'a')));
     check(said.empty() && key.empty(), "strangers can't write or log in");
     check(has(phone.answer(post("/pair", "code=" + wrong)), "not the code") && kept == "unset", "wrong code is refused");
@@ -37,7 +38,7 @@ int main() {
     std::string page = phone.answer(post("/pair", "code=" + code));
     check(has(page, "HttpOnly; SameSite=Strict") && kept.size() == 32 && has(page, kept.c_str()) && phone.view().joined, "right code lets the device in");
     std::string cookie = kept;
-    check(has(phone.answer(get("/chat?after=17&run=5", cookie)), "CHAT17") && has(phone.answer(get("/emotes", cookie)), "EMOTES"), "it reads chat from where it was");
+    check(has(phone.answer(get("/chat?after=17&run=5", cookie)), "CHAT17") && has(phone.answer(get("/emotes", cookie)), "EMOTES") && has(phone.answer(get("/people", cookie)), "PEOPLE"), "it reads chat from where it was");
     phone.answer(post("/say", "text=caf%C3%A9+%26+%22x%22+100%25+", cookie));
     check(said == "caf\xC3\xA9 & \"x\" 100%", "message comes through exactly");
     phone.answer(post("/key", "key=+abc123%0A", cookie));

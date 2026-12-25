@@ -47,6 +47,16 @@ int main() {
     full.accept();
     check(full.words.size() == 508, "a suggestion can't pass the 512 letter limit");
 
+    Keyboard who;
+    who.write("hi @de");
+    who.offer({"Destiny", "Dee"}, 2);
+    who.move(0, -1);
+    who.move(0, -1);
+    who.move(1, 0);
+    who.offer({"Dee", "Destiny"}, 2);
+    who.accept();
+    check(who.words == "hi Dee ", "a chosen name stays chosen when the list changes, and replaces the @");
+
     std::printf("%s\n", bad ? "FAILED" : "all good");
     return bad;
 }

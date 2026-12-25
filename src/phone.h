@@ -16,6 +16,8 @@ public:
     /** The chat since a change number, and the emotes and name colours, both as JSON. */
     std::function<std::string(const std::string& run, unsigned after)> onChat;
     std::function<std::string()> onEmotes;
+    /** Everyone in chat, as JSON. */
+    std::function<std::string()> onPeople;
     /** Keeps the secret that let-in devices carry, or removes it when empty. */
     std::function<void(const std::string&)> onSecret;
 

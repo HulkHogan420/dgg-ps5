@@ -33,6 +33,20 @@ int main() {
     check(see().messages.size() == before, "broken lines ignored");
     for (int i = 0; i < 2000; i++) chat.line("MSG {\"nick\":\"a\",\"data\":\"m " + std::to_string(i) + "\",\"timestamp\":" + std::to_string(100 + i) + "}");
     check(see().messages.size() == 300, "keeps the newest 300");
+    {
+        Chat c;
+        c.line(R"(NAMES {"users":[{"nick":"Bob"},{"nick":"Cy"},{"nick":"BobCat"},{"nick":""},{}]})");
+        c.line(R"(JOIN {"nick":"Ann"})"); c.line(R"(QUIT {"nick":"ann"})");
+        using Names = std::vector<std::string>;
+        check(c.names("bO", 4) == Names{"Bob", "BobCat"} && c.names("Bob", 4) == Names{"BobCat"}, "names keep their capitals, a finished one isn't offered");
+        check(c.names("", 9).size() == 3 && c.names("ann", 4).empty() && c.names("b", 1).size() == 1 && c.names("zz", 4).empty(), "only people still in chat");
+        c.line(R"(MSG {"nick":"BobCat","data":"hi","timestamp":1})"); c.line(R"(MSG {"nick":"Ann","data":"bye","timestamp":2})");
+        check(c.names("bo", 4) == Names{"BobCat", "Bob"} && c.names("", 9) == Names{"BobCat", "Bob", "Cy"}, "whoever spoke last comes first");
+        c.line(R"(ME {"nick":"Bob"})");
+        check(c.names("bo", 4) == Names{"BobCat"} && c.everyone() == R"(["Bob","BobCat","Cy"])", "you aren't offered yourself");
+        check(Chat::mentions("hey @4UM, look", "4um") && Chat::mentions("4um", "4um") && Chat::mentions("x4um 4um's", "4um"), "finds your name");
+        check(!Chat::mentions("14um 4umic 4um_", "4um") && !Chat::mentions("anything", "") && !Chat::mentions("", "4um"), "longer names aren't yours");
+    }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad;
 }

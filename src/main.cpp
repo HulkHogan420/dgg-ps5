@@ -42,7 +42,7 @@ extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 
 static const int W = 1920, H = 1080, SIDE = 480;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
-    QUIET{0x98, 0xA2, 0xB6}, ACCENT{0x5C, 0xB0, 0xFF}, LIVE{0xE5, 0x38, 0x3B}, GREEN{0x8B, 0xC3, 0x4A}, GOLD{0xF2, 0xC1, 0x4E};
+    QUIET{0x98, 0xA2, 0xB6}, ACCENT{0x5C, 0xB0, 0xFF}, LIVE{0xE5, 0x38, 0x3B}, MINE{0x1B, 0x2A, 0x3D}, GREEN{0x8B, 0xC3, 0x4A}, GOLD{0xF2, 0xC1, 0x4E};
 
 static std::string grouped(int number) {
     std::string s = std::to_string(number);
@@ -62,6 +62,8 @@ public:
     bool moving = false;
 
     void update(Chat::View&& fresh) {
+        // While chat reconnects it doesn't say who we are, but that hasn't changed.
+        if (!fresh.me.empty() || fresh.login == Chat::View::Out || fresh.login == Chat::View::Refused) me = fresh.me;
         // While reading back, the messages stay put and new ones wait.
         if (scroll > 0) {
             waiting = std::move(fresh);
@@ -123,6 +125,9 @@ public:
                 int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
                 if (b > a) { to.fill(left + 12, a, to.w - left - 24, b - a, RAISED); to.fill(left + 12, a, 4, b - a, GOLD); }
                 x += 8;
+            } else if (message.kind == Message::Said && message.nick != me && Chat::mentions(message.text, me)) {
+                int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
+                if (b > a) { to.fill(left, a, to.w - left, b - a, MINE); to.fill(left, a, 5, b - a, ACCENT); }
             }
             // Emotes play from when the message came, and again when it changes.
             auto& seen = since[message.id];
@@ -225,6 +230,7 @@ private:
     Emotes& emotes;
     std::unordered_map<unsigned, std::pair<unsigned, Uint32>> since;
     Chat::View view, waiting;
+    std::string me;
     bool hasWaiting = false;
     int scroll = 0, longest = 0;
 };
@@ -361,7 +367,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.6 starting");
+    logLine("DGG 0.7 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -443,6 +449,7 @@ int main(int argc, char** argv) {
         return chat.say(words) ? "" : "Not sent. DGG isn't connected to chat right now.";
     };
     phone.onChat = [&](const std::string& run, unsigned after) { return chat.since(run, after); };
+    phone.onPeople = [&] { return chat.everyone(); };
     phone.onEmotes = [&] { return emotes.page(); };
     phone.onSecret = [&](const std::string& secret) { if (!keep(folder, "phone", secret)) logLine("Couldn't remember the phone"); };
     phone.start(recall(folder, "phone"));
@@ -622,7 +629,7 @@ int main(int argc, char** argv) {
         if (chat.changed(chatVersion, freshChat)) {
 #ifndef __PROSPERO__
             // Shows the keyboard in tests. Nothing can be sent this way: chat itself stays logged out.
-            if (std::getenv("DGG_PRETEND")) { freshChat.login = Chat::View::In; freshChat.me = "tester"; }
+            if (const char* as = std::getenv("DGG_PRETEND")) { freshChat.login = Chat::View::In; freshChat.me = std::strcmp(as, "1") ? as : "tester"; }
 #endif
             if (!freshChat.trouble.empty() && freshChat.trouble != notice) {
                 tell(freshChat.trouble);
@@ -654,7 +661,14 @@ int main(int argc, char** argv) {
                 offeredEmotes = emotes.version();
                 size_t at = keyboard.words.find_last_of(' ');
                 std::string word = at == std::string::npos ? keyboard.words : keyboard.words.substr(at + 1);
-                keyboard.offer(emotes.startingWith(word, 4));
+                // Four fit. Half are for names, unless there aren't enough of one kind.
+                bool only = word[0] == '@';
+                std::vector<std::string> offers = emotes.startingWith(word, 4), names;
+                if (only || word.size() > 1) names = chat.names(only ? word.substr(1) : word, 4);
+                offers.resize(std::min(offers.size(), 4 - std::min<size_t>(names.size(), 2)));
+                names.resize(std::min(names.size(), 4 - offers.size()));
+                offers.insert(offers.end(), names.begin(), names.end());
+                keyboard.offer(std::move(offers), names.size());
                 again = true;
             }
         } else if (!offeredFor.empty()) {

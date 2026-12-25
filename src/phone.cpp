@@ -259,6 +259,7 @@ std::string Phone::answer(const std::string& request) {
     }
     if (method == "GET" && path == "/chat" && onChat) return reply("200 OK", "application/json", onChat(field(query, "run"), unsigned(std::strtoul(field(query, "after").c_str(), nullptr, 10))));
     if (method == "GET" && path == "/emotes" && onEmotes) return reply("200 OK", "application/json", onEmotes());
+    if (method == "GET" && path == "/people" && onPeople) return reply("200 OK", "application/json", onPeople());
     if (method == "POST" && (path == "/say" || path == "/key")) {
         std::string text = field(form, path == "/say" ? "text" : "key");
         while (!text.empty() && std::strchr(" \t\r\n", text.back())) text.pop_back();

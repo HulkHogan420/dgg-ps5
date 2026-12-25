@@ -3,7 +3,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
-#include <set>
+#include <map>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -51,6 +51,13 @@ public:
     /** Everything that changed after change number [after], for the page. All of it if [run] isn't ours. */
     std::string since(const std::string& run, unsigned after);
 
+    /** People in chat whose name begins with [start], whoever spoke last first, and at most [most]. */
+    std::vector<std::string> names(const std::string& start, size_t most);
+    /** Everyone in chat, as JSON for the page. */
+    std::string everyone();
+    /** Whether [text] has the name [nick] in it as a word of its own. */
+    static bool mentions(const std::string& text, const std::string& nick);
+
     /** For tests too. */
     void line(const std::string& line);
 
@@ -62,7 +69,8 @@ private:
     std::mutex lock;
     std::deque<std::shared_ptr<const Message>> messages;
     std::shared_ptr<const Message> pinned;
-    std::set<std::string> people;
+    /** Everyone in chat: the name in small letters, then as they write it. */
+    std::map<std::string, std::string> people;
     std::unordered_set<std::string> seen;
     std::deque<std::string> seenOrder;
     bool connected = false;

@@ -17,7 +17,7 @@ body{background:#0b0d12;color:#e9edf5;font:16px/1.45 system-ui,sans-serif}
 header{display:flex;justify-content:space-between;padding:12px 16px;border-bottom:1px solid #222836}#people{color:#98a2b6}
 #pinned{margin:8px 12px 0;padding:8px 12px;border-radius:12px;background:#222836;max-height:25vh;overflow:auto}#pinned:before{content:"PINNED";display:block;font-size:11px;font-weight:700;color:#f2c14e}
 main{flex:1;overflow-y:auto;padding:8px 16px;overflow-wrap:anywhere}
-.m{padding:3px 0}.m.me{background:#1b2a3d;margin:0 -16px;padding:3px 16px}.m time{color:#5d6679;font-size:12px;margin-right:6px}
+.m{padding:3px 0}.m.me{background:#1b2a3d;margin:0 -16px;padding:3px 16px;box-shadow:inset 4px 0 #5cb0ff}.m time{color:#5d6679;font-size:12px;margin-right:6px}
 .m .n{font-weight:700;color:#98a2b6;cursor:pointer}.m .sub{color:#5cb0ff}.m .mod{color:#f2c14e}.green{color:#8bc34a}.quiet{color:#98a2b6}
 .special{background:#222836;border-left:4px solid #f2c14e;border-radius:6px;padding:6px 10px;margin:4px 0;font-weight:600}.x{color:#f2c14e;font-weight:700}
 .emote{position:relative;display:inline-block;background-repeat:no-repeat;vertical-align:middle;overflow:hidden;font-size:0}
@@ -26,14 +26,14 @@ input,button{font:inherit;color:inherit;background:#171b25;border:1px solid #2f3
 input{width:100%;min-width:0}button{background:#5cb0ff;color:#0b0d12;font-weight:700;border:0;cursor:pointer}
 form{display:flex;gap:8px}#login,#pairform{flex-direction:column}#login p{margin:0;color:#98a2b6}
 #emotes{background:#222836;color:#e9edf5}.note{color:#f2c14e;margin:4px 0}
-#ideas{display:flex;gap:6px;overflow-x:auto}#ideas:not(:empty){padding-bottom:8px}#ideas button,#picker button{background:#222836;color:#e9edf5;font-weight:400;padding:6px 10px;white-space:nowrap;position:relative;overflow:hidden}
+#ideas{display:flex;gap:6px;overflow-x:auto;scrollbar-width:thin}#ideas:not(:empty){padding-bottom:8px}#ideas button{flex:none}#ideas button,#picker button{background:#222836;color:#e9edf5;font-weight:400;padding:6px 10px;white-space:nowrap;position:relative;overflow:hidden}
 #picker{display:flex;flex-wrap:wrap;gap:6px;max-height:35vh;overflow:auto;padding-bottom:8px}
 #newest{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(100% + 10px);border-radius:24px;padding:8px 18px}
 )PAGE";
 
 static const char PAGE_JS[] = R"PAGE('use strict';
 const $ = id => document.getElementById(id), list = $('list');
-let run = '', rev = 0, me = '', emotes = new Set(), colours = [], rows = new Map(), nicks = new Map(), sent = '', timer = 0, stick = true, busy = false, assets = false;
+let run = '', rev = 0, me = '', emotes = new Set(), colours = [], rows = new Map(), nicks = new Map(), sent = '', timer = 0, stick = true, busy = false, assets = false, shownFor = '', here = new Map(), asked = 0;
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const post = (to, values) => fetch(to, {method: 'POST', headers: {'X-DGG': '1', 'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(values)});
 const emote = name => { const e = make('span', '', name); e.classList.add('emote', name); e.title = name; return e; };
@@ -51,6 +51,7 @@ function draw(m) {
     if (m.k === 1) { row.classList.add('quiet'); words(row, m.t); return row; }
     if (m.k === 2) { row.classList.add('special'); words(row, m.t); return row; }
     if (m.w) row.append(make('time', '', new Date(m.w).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})));
+    if (shownFor && m.n !== shownFor && m.t.toLowerCase().split(/[^a-z0-9_]+/).includes(shownFor.toLowerCase())) row.classList.add('me');
     if (m.c > 1) { words(row, m.t + ' '); row.append(make('span', 'x', 'x' + m.c)); return row; }
     const name = make('span', 'n' + (m.m ? ' mod' : m.s ? ' sub' : ''), m.n), own = colours.find(c => m.f.includes(c[0]));
     if (own) name.style.color = own[1];
@@ -58,7 +59,6 @@ function draw(m) {
     row.append(name, m.a ? ' ' : ': ');
     const body = make('span', m.t === '<message removed>' ? 'quiet' : m.g ? 'green' : '');
     words(body, m.t); row.append(body);
-    if (me && m.n !== me && m.t.toLowerCase().split(/[^a-z0-9_]+/).includes(me.toLowerCase())) row.classList.add('me');
     nicks.delete(m.n); nicks.set(m.n, 1);
     return row;
 }
@@ -80,6 +80,8 @@ async function turn() {
         if (!assets && await loadAssets()) { busy = false; return turn(); }
         if (d.run !== run) { run = d.run; rows.clear(); list.replaceChildren(); }
         me = d.me;
+        // Older messages with your name were drawn before it was known. While chat reconnects it is empty, but hasn't changed.
+        if (d.me !== shownFor && (d.me || d.login === 0 || d.login === 3)) { shownFor = d.me; if (rev) { rev = 0; run = ''; busy = false; return turn(); } }
         for (const m of d.messages) {
             const row = draw(m), old = rows.get(m.id);
             if (old) old.replaceWith(row); else list.append(row);
@@ -121,19 +123,35 @@ function insert(word, start) {
     else box.value = box.value.replace(/\S*$/, '') + word;
     box.focus(); ideas();
 }
+/** Everyone in chat, asked for while writing and at most twice a minute. */
+async function whoIsHere() {
+    if (Date.now() - asked < 30000) return;
+    asked = Date.now();
+    try {
+        const answer = await fetch('/people');
+        if (answer.ok) { here = new Map((await answer.json()).map(n => [n.toLowerCase(), n])); ideas(); }
+    } catch (e) { asked = 0; }
+}
 function ideas() {
+    if ($('text').value) whoIsHere();
     const last = ($('text').value.match(/\S+$/) || [''])[0], bare = last.replace(/^@/, '').toLowerCase(), found = [];
     if (bare.length > 1 || last === '@') {
-        const from = [...(last[0] === '@' ? [] : emotes), ...[...nicks.keys()].reverse()];
-        for (const begins of [true, false]) for (const w of from) {
+        // Whoever spoke last comes first, then everyone else in chat.
+        const spoke = [...nicks.keys()].reverse().filter(n => !here.size || here.has(n.toLowerCase())), known = new Set(spoke.map(n => n.toLowerCase()));
+        const names = [...spoke, ...[...here].filter(p => !known.has(p[0])).map(p => p[1])].filter(n => n !== me);
+        const pick = (from, begins, most) => { for (const w of from) {
+            if (most < 1 || found.length >= 12) break;
             const at = w.toLowerCase().indexOf(bare);
-            if ((begins ? at === 0 : at > 0) && w !== last && found.length < 12) found.push(w);
-        }
+            if ((begins ? at === 0 : at > 0) && w !== last && !found.includes(w)) { found.push(w); most--; }
+        } };
+        const some = last[0] === '@' ? [] : emotes;
+        pick(some, true, 3); pick(names, true, 3); pick(some, true, 12); pick(names, true, 12); pick(some, false, 12); pick(names, false, 12);
     }
     $('ideas').replaceChildren(...found.map(w => {
         const b = make('button'); b.type = 'button';
-        if (emotes.has(w)) b.append(emote(w), ' ');
-        b.append(w); b.onclick = () => insert(w + ' '); return b;
+        const face = emotes.has(w) && last[0] !== '@';
+        if (face) b.append(emote(w), ' ');
+        b.append(face ? w : '@' + w); b.onclick = () => insert(w + ' '); return b;
     }));
 }
 $('text').oninput = ideas;

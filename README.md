@@ -1,6 +1,6 @@
 # DGG for PS5
 
-Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.6.
+Destiny's stream on Kick with the live chat beside it, for a jailbroken PS5. Version 0.7.
 
 ## Buttons
 | Button | What it does |
@@ -23,7 +23,7 @@ That page is also a live chat with emotes. A device needs the code once and is t
 The key is saved on the PS5 in a file called `login` (let-in devices are in `phone`), in `/download0` or the app's folder, so anyone who can reach the PS5's open FTP server can read it. It also crosses the home Wi-Fi without its own encryption. Deleting the key on destiny.gg stops it working. "Log out" on the keyboard deletes the file.
 
 ## Writing in chat
-R1 opens the keyboard. As you type a word, emote names that start with those letters appear above the keys. Press ▲ to reach them and ◀ ▶ to choose one, then ✕ to use it. R1 uses the first suggestion straight away. ○ closes the keyboard.
+R1 opens the keyboard. As you type a word, emotes and people in chat whose names start with those letters appear above the keys; names have an @. Start the word with @ for names only. Press ▲ to reach them and ◀ ▶ to choose one, then ✕ to use it. R1 uses the first suggestion straight away. ○ closes the keyboard.
 
 ## Putting it on the PS5
 With the PS5's FTP server and ShadowMount running:

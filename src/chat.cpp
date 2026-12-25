@@ -1,5 +1,6 @@
 #include "chat.h"
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <map>
 #include <random>
@@ -113,6 +114,39 @@ std::string Chat::since(const std::string& known, unsigned after) {
     return out + "]}";
 }
 
+std::vector<std::string> Chat::names(const std::string& start, size_t most) {
+    std::lock_guard<std::mutex> hold(lock);
+    std::vector<std::string> found;
+    const std::string wanted = lower(start), self = lower(me);
+    std::unordered_set<std::string> used;
+    auto take = [&](const std::string& nick) {
+        auto person = people.find(nick);
+        if (found.size() >= most || person == people.end() || nick.compare(0, wanted.size(), wanted) || nick == self || person->second == start || !used.insert(nick).second) return;
+        found.push_back(person->second);
+    };
+    for (size_t i = messages.size(); i-- > 0 && found.size() < most;) if (messages[i]->kind == Message::Said) take(lower(messages[i]->nick));
+    for (auto at = people.lower_bound(wanted); at != people.end() && found.size() < most && !at->first.compare(0, wanted.size(), wanted); ++at) take(at->first);
+    return found;
+}
+
+std::string Chat::everyone() {
+    std::lock_guard<std::mutex> hold(lock);
+    std::string out = "[";
+    for (const auto& person : people) out += (out.size() > 1 ? "," : "") + Json::quote(person.second);
+    return out + "]";
+}
+
+bool Chat::mentions(const std::string& text, const std::string& nick) {
+    if (nick.empty()) return false;
+    auto letter = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    const std::string in = lower(text), name = lower(nick);
+    for (size_t at = in.find(name); at != std::string::npos; at = in.find(name, at + 1)) {
+        size_t end = at + name.size();
+        if ((at == 0 || !letter(in[at - 1])) && (end == in.size() || !letter(in[end]))) return true;
+    }
+    return false;
+}
+
 void Chat::stop() {
     stopping = true;
     if (thread.joinable()) thread.join();
@@ -209,19 +243,20 @@ void Chat::event(const std::string& name, const std::string& data) {
         trouble = found != known.end() ? found->second : "Chat said no: " + why.substr(0, 60);
         return;
     }
+    auto arrives = [&](const std::string& nick) { if (!nick.empty()) people[lower(nick)] = nick; };
     if (name == "NAMES") {
         people.clear();
-        for (const Json& user : json["users"].list) people.insert(lower(user["nick"].str()));
+        for (const Json& user : json["users"].list) arrives(user["nick"].str());
         connected = true;
         return;
     }
     if (name == "JOIN" || name == "QUIT") {
-        std::string nick = lower(json["nick"].str());
-        if (name == "JOIN") people.insert(nick); else people.erase(nick);
+        std::string nick = json["nick"].str();
+        if (name == "JOIN") arrives(nick); else people.erase(lower(nick));
         return;
     }
     if (name == "USERSDELTA") {
-        for (const Json& user : json["added"].list) people.insert(lower(user["nick"].str()));
+        for (const Json& user : json["added"].list) arrives(user["nick"].str());
         for (const Json& user : json["removed"].list) people.erase(lower(user["nick"].str()));
         return;
     }
