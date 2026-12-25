@@ -130,12 +130,14 @@ public:
         else if (latest.pinned) {
             std::vector<Line> lines;
             lay(*latest.pinned, size, room - 24, lines);
-            if (lines.size() > 4) lines.resize(4);
-            int tall = height(lines, size) + 46;
+            const bool more = lines.size() > 4;
+            if (more) lines.resize(4);
+            int tall = height(lines, size) + 46 + (more ? 34 : 0);
             to.rounded(left + 12, top + 12, to.w - left - 24, tall, 12, RAISED);
             text.draw(to, left + pad + 4, top + 18, "PINNED", 17, GOLD, true);
             int y = top + 42;
             for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h, 1u << 30); y += height(line, size); }
+            if (more) text.draw(to, left + pad + 4, y + 4, "...   L1  Read it all", 21, ACCENT, true);
             top += tall + 20;
         }
         if (view.messages.empty()) {
@@ -485,7 +487,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.8 starting");
+    logLine("DGG 0.9 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -593,7 +595,7 @@ int main(int argc, char** argv) {
     Uint32 infoUntil = SDL_GetTicks() + 8000, quitUntil = 0, held = 0, tick = 0, report = SDL_GetTicks(), scrolledAt = 0;
     int direction = 0, stick = 0, lean = 0;
     std::shared_ptr<Picture> last;
-    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING } panel = NOTHING;
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED } panel = NOTHING;
     int choice = 0;
     Keyboard keyboard;
     std::string sentLast, notice, me;
@@ -610,6 +612,7 @@ int main(int argc, char** argv) {
     std::vector<std::shared_ptr<const Message>> mentions;
     std::vector<Channel> channels;
     std::shared_ptr<const Poll> poll;
+    std::shared_ptr<const Message> pinned;
     long long pollSecond = -1;
     // A small card in the corner.
     struct { std::string title; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
@@ -660,6 +663,7 @@ int main(int argc, char** argv) {
         std::vector<std::pair<Panel, std::string>> all;
         auto fresh = [](unsigned n) { return n ? "   " + std::to_string(n) + " new" : std::string(); };
         if (poll && !poll->ended) all.push_back({VOTING, "Vote in the poll"});
+        if (pinned) all.push_back({PINNED, "Read the pinned message"});
         all.push_back({STREAMS, "What chat is watching"});
         all.push_back({PICKING, "Reply to a message"});
         all.push_back({MENTIONS, "Messages with your name" + fresh(mentionsKnown - mentionsRead)});
@@ -733,6 +737,10 @@ int main(int argc, char** argv) {
             turn(int(talks.size()));
             if (button == L1) showPanel(NOTHING);
             else if (button == CROSS && size_t(choice) < talks.size()) { talkWith = talks[size_t(choice)].nick; showPanel(TALK); }
+            return;
+        }
+        if (panel == PINNED) {
+            if (button == L1 || button == CROSS) showPanel(NOTHING);
             return;
         }
         if (panel == TALK) {
@@ -939,6 +947,8 @@ int main(int argc, char** argv) {
             }
             poll = column.poll = freshChat.poll;
             if (panel == VOTING && !poll) showPanel(NOTHING);
+            pinned = freshChat.pinned;
+            if (panel == PINNED && !pinned) showPanel(NOTHING);
             me = freshChat.me;
             chatReady = freshChat.connected;
             if (freshChat.login != login) {
@@ -1229,6 +1239,16 @@ int main(int argc, char** argv) {
             }
             text.draw(stage, x + 36, y + 88 + 4 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
             text.draw(stage, x + 36, y + tall - 50, "◀ ▶ Change     ○ Close", 24, QUIET);
+        } else if (panel == PINNED && pinned) {
+            // As big as fits, however long it is.
+            const int wideCard = 1200, room = wideCard - 72;
+            int letters = 36;
+            while (letters > 20 && column.block(stage, *pinned, 0, 0, room, 1000, letters, false) > H - 200) letters -= 2;
+            int body = std::min(column.block(stage, *pinned, 0, 0, room, 1000, letters, false), H - 200), tall = body + 160, x = (wide - wideCard) / 2, y = std::max(16, (H - tall) / 2);
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 28, "PINNED", 22, GOLD, true);
+            column.block(stage, *pinned, x + 36, y + 72, room, 1000, letters);
+            text.draw(stage, x + 36, y + tall - 54, "○ Close", 24, QUIET);
         } else if (panel == VOTING && poll) {
             int count = int(poll->options.size()), wideCard = 1000, step = std::min(76, 700 / count);
             choice = std::min(choice, count - 1);
