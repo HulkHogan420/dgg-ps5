@@ -7,6 +7,9 @@ HB="$SDK/target/user/homebrew"
 FLAGS=(${LIMIT:+-DDGG_LIMIT=$LIMIT} -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers)
 OUT="build/${1:-ps5}"
 mkdir -p "$OUT"
+bash tools/build-dav1d.sh "${1:-ps5}"
+AVIF="build/dav1d/${1:-ps5}/libdav1d.a"
+FLAGS+=(-I../dav1d/dav1d-1.5.5/include)
 if [ "${1:-ps5}" = laptop ]; then
     # This laptop has the libraries but not all their headers, so borrow the toolkit's.
     mkdir -p "$OUT/include"
@@ -22,7 +25,7 @@ fi
 jobs=()
 for f in src/*.cpp; do "${CXX[@]}" -c "$f" -o "$OUT/$(basename "$f" .cpp).o" & jobs+=($!); done
 for j in "${jobs[@]}"; do wait "$j"; done
-"${CXX[@]}" "$OUT"/*.o -o "$OUT/dgg" "${LINK[@]}"
+"${CXX[@]}" "$OUT"/*.o -o "$OUT/dgg" "$AVIF" "${LINK[@]}"
 if [ "${1:-ps5}" = laptop ]; then echo "Built $OUT/dgg"; exit; fi
 "$SDK/bin/prospero-strip" "$OUT/dgg"
 mkdir -p dist/DGG

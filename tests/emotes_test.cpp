@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include "../src/avif.h"
 #include "../src/emotes.h"
 #include "../src/net.h"
 #include "../src/text.h"
@@ -86,6 +87,25 @@ int main(int, char** argv) {
         check(good, std::string("opens ") + type);
         for (size_t cut = 0; cut < file.size(); cut += file.size() / 12 + 1) { Emotes::open(e, file.substr(0, cut), false); std::string odd = file; for (size_t i = cut; i < odd.size(); i += 37) odd[i] ^= char(0x5A); Emotes::open(e, odd, false); }
     }
+    // AVIF keeps its frames and its see-through part in places of their own.
+    int broken = 0;
+    std::srand(9);
+    for (const auto& n : {"BINGQILIN", "RaveDoge", "SHROOMSTINY", "Smadge"}) if (auto e = emotes.find(n)) {
+        httpGet(e->url, file);
+        if (file.compare(4, 4, "ftyp")) { std::printf("%s isn't AVIF any more\n", n); continue; }
+        auto p = Emotes::open(*e, file, false);
+        check(p && p->frames[0][3] < 40 && p->frames.size() > (std::strcmp(n, "Smadge") ? 20u : 0u), std::string(n) + " moves if it should and is see-through at its corner");
+        // The lists of places and sizes are near the start.
+        for (int i = 0; i < 4000; i++) {
+            std::string odd = file;
+            for (int k = 0; k < 1 + i % 4; k++) odd[size_t(std::rand()) % std::min<size_t>(odd.size(), 1500)] = char(std::rand());
+            AvifRun colour, alpha;
+            readAvif(odd, 160, colour, alpha);
+            if (i % 40 == 0) Emotes::open(*e, odd, true);
+            broken++;
+        }
+    }
+    check(true, std::to_string(broken) + " damaged AVIF files survived");
     // Damaged files must only fail.
     for (const auto& n : {all[0], std::string("ALARMA"), std::string("Askers")}) if (auto e = emotes.find(n)) {
         httpGet(e->url, file);

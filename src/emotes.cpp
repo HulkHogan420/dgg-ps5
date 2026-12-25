@@ -1,12 +1,15 @@
 #include "emotes.h"
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstring>
 #include <map>
 #include <regex>
+#include "avif.h"
 #include "json.h"
 #include "net.h"
 extern "C" {
+#include <dav1d/dav1d.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libswscale/swscale.h>
@@ -134,6 +137,19 @@ static bool cut(const AVFrame* from, const Emote& e, int first, int columns, Emo
     return true;
 }
 
+/** A file with one picture, which may be a strip of frames side by side. */
+static void single(const AVFrame* from, const Emote& e, bool still, EmotePicture& to) {
+    // Lists can be older than the picture: never read past its edge.
+    int count = std::min({e.frames, from->width / std::max(1, e.width), MOST_FRAMES});
+    int rest = std::max(0, std::min(e.rest, from->width / std::max(1, e.width) - 1));
+    if (still || count < 2) cut(from, e, e.strip ? rest : 0, 1, to);
+    else if (cut(from, e, 0, count, to)) {
+        for (int i = 1; i <= count; i++) to.ends.push_back(i * e.millis);
+        to.rest = rest;
+        if (rest >= count && cut(from, e, rest, 1, to)) to.rest = count;
+    }
+}
+
 /** Animated WebP: its library puts each whole frame together, which the plain decoder can't do. */
 static bool animatedWebP(const Emote& e, const std::string& file, bool still, EmotePicture& to) {
     WebPData data{reinterpret_cast<const uint8_t*>(file.data()), file.size()};
@@ -189,137 +205,114 @@ static int64_t seekMemory(void* p, int64_t to, int whence) {
     return to;
 }
 
-/** AVIF has an AV1 picture in an ISO media file, with a second track for see-through parts. */
+/** Turns dav1d's picture into 4 bytes a dot, with [alpha] as its see-through part if they're the same size. */
+static AVFrame* fromDav1d(const Dav1dPicture& p, const Dav1dPicture* alpha) {
+    const int depth = p.p.bpc == 8 ? 0 : p.p.bpc == 10 ? 1 : 2;
+    static const AVPixelFormat KINDS[4][3] = {
+        {AV_PIX_FMT_GRAY8, AV_PIX_FMT_GRAY10LE, AV_PIX_FMT_GRAY12LE}, {AV_PIX_FMT_YUV420P, AV_PIX_FMT_YUV420P10LE, AV_PIX_FMT_YUV420P12LE},
+        {AV_PIX_FMT_YUV422P, AV_PIX_FMT_YUV422P10LE, AV_PIX_FMT_YUV422P12LE}, {AV_PIX_FMT_YUV444P, AV_PIX_FMT_YUV444P10LE, AV_PIX_FMT_YUV444P12LE}};
+    static const AVPixelFormat PLAIN[3] = {AV_PIX_FMT_GBRP, AV_PIX_FMT_GBRP10LE, AV_PIX_FMT_GBRP12LE};
+    // Some files store red, green and blue as they are.
+    const bool rgb = p.p.layout == DAV1D_PIXEL_LAYOUT_I444 && p.seq_hdr->mtrx == DAV1D_MC_IDENTITY;
+    const AVPixelFormat kind = rgb ? PLAIN[depth] : KINDS[p.p.layout][depth];
+    AVFrame* out = av_frame_alloc();
+    if (!out) return nullptr;
+    out->width = p.p.w;
+    out->height = p.p.h;
+    out->format = AV_PIX_FMT_RGBA;
+    SwsContext* convert = av_frame_get_buffer(out, 0) < 0 ? nullptr :
+        sws_getContext(p.p.w, p.p.h, kind, p.p.w, p.p.h, AV_PIX_FMT_RGBA, SWS_BILINEAR | SWS_ACCURATE_RND | SWS_FULL_CHR_H_INT, nullptr, nullptr, nullptr);
+    if (!convert) { av_frame_free(&out); return nullptr; }
+    if (!rgb) {
+        const int* table = sws_getCoefficients(p.seq_hdr->mtrx == DAV1D_MC_BT709 ? SWS_CS_ITU709 : p.seq_hdr->mtrx == DAV1D_MC_BT2020_NCL ? SWS_CS_BT2020 : SWS_CS_DEFAULT);
+        sws_setColorspaceDetails(convert, table, p.seq_hdr->color_range, table, 1, 0, 1 << 16, 1 << 16);
+    }
+    const bool grey = p.p.layout == DAV1D_PIXEL_LAYOUT_I400;
+    const uint8_t* from[4] = {static_cast<const uint8_t*>(p.data[0]), grey ? nullptr : static_cast<const uint8_t*>(p.data[1]), grey ? nullptr : static_cast<const uint8_t*>(p.data[2])};
+    const int lines[4] = {int(p.stride[0]), grey ? 0 : int(p.stride[1]), grey ? 0 : int(p.stride[1])};
+    sws_scale(convert, from, lines, 0, p.p.h, out->data, out->linesize);
+    sws_freeContext(convert);
+    const bool see = alpha && alpha->p.w == p.p.w && alpha->p.h == p.p.h;
+    for (int y = 0; y < p.p.h; y++) {
+        uint8_t* to = out->data[0] + ptrdiff_t(y) * out->linesize[0];
+        const uint8_t* row = see ? static_cast<const uint8_t*>(alpha->data[0]) + y * alpha->stride[0] : nullptr;
+        for (int x = 0; x < p.p.w; x++) {
+            int a = 255;
+            if (see) {
+                a = alpha->p.bpc == 8 ? row[x] : reinterpret_cast<const uint16_t*>(row)[x] >> (alpha->p.bpc - 8);
+                if (!alpha->seq_hdr->color_range) a = std::max(0, std::min(255, (a - 16) * 255 / 219));
+            }
+            to[x * 4 + 3] = uint8_t(a);
+        }
+    }
+    return out;
+}
+
+/** Opens the AV1 pictures of one run, in order. The number of the part each came from is kept as its time. */
+static std::vector<Dav1dPicture> openRun(const AvifRun& run, size_t limit) {
+    std::vector<Dav1dPicture> out;
+    Dav1dContext* reader = nullptr;
+    Dav1dSettings settings;
+    dav1d_default_settings(&settings);
+    settings.n_threads = 1;
+    settings.max_frame_delay = 1;
+    settings.all_layers = 0;
+    settings.frame_size_limit = 16384 * 1024;
+    settings.logger.callback = nullptr;
+    if (dav1d_open(&reader, &settings) < 0) return out;
+    size_t dots = 0;
+    auto feed = [&](const std::string& bytes, int64_t number) {
+        Dav1dData data{};
+        if (!bytes.empty()) {
+            uint8_t* copy = dav1d_data_create(&data, bytes.size());
+            if (!copy) return;
+            std::memcpy(copy, bytes.data(), bytes.size());
+            data.m.timestamp = number;
+        }
+        // With no more to give it, this collects what's left.
+        for (;;) {
+            const int sent = data.sz ? dav1d_send_data(reader, &data) : 0;
+            Dav1dPicture picture{};
+            const int got = dav1d_get_picture(reader, &picture);
+            if (got == 0) {
+                dots += size_t(picture.p.w) * size_t(picture.p.h);
+                if (out.size() < limit && dots < (size_t(32) << 20)) out.push_back(picture);
+                else dav1d_picture_unref(&picture);
+            } else if (got != DAV1D_ERR(EAGAIN) || !data.sz || sent < 0) break;
+            if (sent < 0 && sent != DAV1D_ERR(EAGAIN)) break;
+        }
+        if (data.sz) dav1d_data_unref(&data);
+    };
+    if (!run.setup.empty()) feed(run.setup, 0);
+    for (size_t i = 0; i < run.parts.size() && out.size() < limit; i++) feed(run.parts[i], int64_t(i));
+    feed(std::string(), 0);
+    dav1d_close(&reader);
+    return out;
+}
+
+/** AVIF: AV1 pictures, with the see-through part kept as pictures of its own. */
 static bool avif(const Emote& e, const std::string& file, bool still, EmotePicture& to) {
-    Memory source{file, 0};
-    AVIOContext* io = avio_alloc_context(static_cast<uint8_t*>(av_malloc(4096)), 4096, 0, &source, readMemory, nullptr, seekMemory);
-    AVFormatContext* format = avformat_alloc_context();
-    if (!io || !format) {
-        if (io) { av_freep(&io->buffer); avio_context_free(&io); }
-        avformat_free_context(format);
-        return false;
+    const size_t limit = still ? 1 : size_t(MOST_FRAMES);
+    AvifRun colours, alphas;
+    if (!readAvif(file, limit, colours, alphas)) return false;
+    std::vector<Dav1dPicture> colour = openRun(colours, limit), alpha = openRun(alphas, limit);
+    bool good = !colour.empty();
+    int last = 0;
+    size_t other = 0;
+    for (size_t i = 0; i < colour.size() && good; i++) {
+        const int64_t part = colour[i].m.timestamp;
+        while (other < alpha.size() && alpha[other].m.timestamp < part) other++;
+        AVFrame* frame = fromDav1d(colour[i], other < alpha.size() && alpha[other].m.timestamp == part ? &alpha[other] : nullptr);
+        if (!frame) good = false;
+        else if (colour.size() == 1) single(frame, e, still, to);
+        else if ((good = cut(frame, e, 0, 1, to))) {
+            const int lasts = part >= 0 && size_t(part) < colours.lasts.size() ? colours.lasts[size_t(part)] : 0;
+            to.ends.push_back(last += lasts < 10 ? 100 : lasts);
+        }
+        av_frame_free(&frame);
     }
-    format->pb = io;
-    format->flags |= AVFMT_FLAG_CUSTOM_IO;
-    bool good = avformat_open_input(&format, "", nullptr, nullptr) >= 0 && avformat_find_stream_info(format, nullptr) >= 0;
-    int primary = -1, alphaTrack = -1;
-    if (good) {
-        for (unsigned i = 0; i < format->nb_streams; i++) {
-            const AVCodecParameters* par = format->streams[i]->codecpar;
-            if (par->codec_id != AV_CODEC_ID_AV1 || par->width < 1 || par->height < 1) continue;
-            if (primary < 0 && par->format != AV_PIX_FMT_GRAY8) primary = int(i);
-            else if (alphaTrack < 0 && par->format == AV_PIX_FMT_GRAY8) alphaTrack = int(i);
-        }
-        if (primary < 0 && format->nb_streams) primary = 0;
-    }
-    auto openDecoder = [&](int index) -> AVCodecContext* {
-        if (index < 0) return nullptr;
-        const AVCodec* codec = avcodec_find_decoder(format->streams[index]->codecpar->codec_id);
-        AVCodecContext* context = codec ? avcodec_alloc_context3(codec) : nullptr;
-        if (!context) return nullptr;
-        context->thread_count = 1;
-        context->max_pixels = 16384 * 1024;
-        if (avcodec_parameters_to_context(context, format->streams[index]->codecpar) < 0 || avcodec_open2(context, codec, nullptr) < 0) {
-            avcodec_free_context(&context);
-            return nullptr;
-        }
-        return context;
-    };
-    AVCodecContext* colour = good && primary >= 0 ? openDecoder(primary) : nullptr;
-    AVCodecContext* alpha = good && alphaTrack >= 0 ? openDecoder(alphaTrack) : nullptr;
-    good = good && colour;
-    std::vector<AVFrame*> colourFrames, alphaFrames;
-    AVPacket* packet = av_packet_alloc();
-    AVFrame* frame = av_frame_alloc();
-    good = good && packet && frame;
-    int limit = still ? 1 : MOST_FRAMES;
-    auto drain = [&](AVCodecContext* decoder, std::vector<AVFrame*>& into) {
-        while (good && int(into.size()) < limit && avcodec_receive_frame(decoder, frame) >= 0) {
-            AVFrame* kept = av_frame_clone(frame);
-            av_frame_unref(frame);
-            if (!kept) { good = false; break; }
-            into.push_back(kept);
-        }
-    };
-    if (good) {
-        while (int(colourFrames.size()) < limit && av_read_frame(format, packet) >= 0) {
-            AVCodecContext* into = packet->stream_index == primary ? colour : packet->stream_index == alphaTrack ? alpha : nullptr;
-            if (into && avcodec_send_packet(into, packet) >= 0) drain(into, into == colour ? colourFrames : alphaFrames);
-            av_packet_unref(packet);
-        }
-        if (good && int(colourFrames.size()) < limit) {
-            avcodec_send_packet(colour, nullptr);
-            drain(colour, colourFrames);
-        }
-        if (good && alpha && int(alphaFrames.size()) < limit && int(colourFrames.size()) >= int(alphaFrames.size())) {
-            avcodec_send_packet(alpha, nullptr);
-            drain(alpha, alphaFrames);
-        }
-    }
-    // Colour and see-through tracks are separate AV1 streams; join them into one picture again.
-    auto joinedFrame = [](const AVFrame* colourFrame, const AVFrame* alphaFrame, AVFrame& joined) -> const AVFrame* {
-        // A damaged file can have a smaller see-through part, which must not be read past its edge.
-        if (!alphaFrame || !alphaFrame->data[0] || alphaFrame->width != colourFrame->width || alphaFrame->height != colourFrame->height) return colourFrame;
-        AVPixelFormat withAlpha = AV_PIX_FMT_NONE;
-        switch (colourFrame->format) {
-            case AV_PIX_FMT_YUV420P: withAlpha = AV_PIX_FMT_YUVA420P; break;
-            case AV_PIX_FMT_YUV422P: withAlpha = AV_PIX_FMT_YUVA422P; break;
-            case AV_PIX_FMT_YUV444P: withAlpha = AV_PIX_FMT_YUVA444P; break;
-            case AV_PIX_FMT_GBRP: withAlpha = AV_PIX_FMT_GBRAP; break;
-            default: return colourFrame;
-        }
-        joined = AVFrame{};
-        joined.width = colourFrame->width;
-        joined.height = colourFrame->height;
-        joined.format = withAlpha;
-        for (int p = 0; p < 3; p++) {
-            joined.data[p] = colourFrame->data[p];
-            joined.linesize[p] = colourFrame->linesize[p];
-        }
-        joined.data[3] = alphaFrame->data[0];
-        joined.linesize[3] = alphaFrame->linesize[0];
-        return &joined;
-    };
-    if (good && colourFrames.size() > 1) {
-        // An AVIF image sequence gives a whole frame at a time, with its own timing.
-        const AVStream* track = format->streams[primary];
-        std::vector<int64_t> times;
-        int64_t base = colourFrames[0]->pts != AV_NOPTS_VALUE ? colourFrames[0]->pts : 0;
-        for (AVFrame* f : colourFrames) times.push_back((f->pts != AV_NOPTS_VALUE ? f->pts : f->best_effort_timestamp) - base);
-        int last = 0;
-        for (size_t i = 0; i < colourFrames.size() && good; i++) {
-            AVFrame joined{};
-            const AVFrame* alphaFrame = i < alphaFrames.size() && alphaFrames[i]->pts == colourFrames[i]->pts ? alphaFrames[i] : nullptr;
-            const AVFrame* picture = joinedFrame(colourFrames[i], alphaFrame, joined);
-            if (cut(picture, e, 0, 1, to)) {
-                int64_t end = i + 1 < times.size() ? times[i + 1] : times[i] + (i ? times[i] - times[i - 1] : 1);
-                int ms = int(av_rescale_q(end, track->time_base, AVRational{1, 1000}));
-                if (ms <= last) ms = last + 50;
-                to.ends.push_back(last = ms);
-            } else good = false;
-        }
-        to.rest = 0;
-    } else if (good && !colourFrames.empty()) {
-        // A still picture: its frames may be side by side in one very wide image.
-        AVFrame joined{};
-        const AVFrame* picture = joinedFrame(colourFrames[0], alphaFrames.empty() ? nullptr : alphaFrames[0], joined);
-        int count = std::min({e.frames, picture->width / std::max(1, e.width), MOST_FRAMES});
-        int rest = std::max(0, std::min(e.rest, picture->width / std::max(1, e.width) - 1));
-        if (still || count < 2) cut(picture, e, e.strip ? rest : 0, 1, to);
-        else if (cut(picture, e, 0, count, to)) {
-            for (int i = 1; i <= count; i++) to.ends.push_back(i * e.millis);
-            to.rest = rest;
-            if (rest >= count && cut(picture, e, rest, 1, to)) to.rest = count;
-        }
-    }
-    for (AVFrame* kept : colourFrames) av_frame_free(&kept);
-    for (AVFrame* kept : alphaFrames) av_frame_free(&kept);
-    av_frame_free(&frame);
-    av_packet_free(&packet);
-    avcodec_free_context(&alpha);
-    avcodec_free_context(&colour);
-    if (format) avformat_close_input(&format);
-    if (io) { av_freep(&io->buffer); avio_context_free(&io); }
+    for (Dav1dPicture& p : colour) dav1d_picture_unref(&p);
+    for (Dav1dPicture& p : alpha) dav1d_picture_unref(&p);
     if (!good) { to.frames.clear(); to.ends.clear(); }
     return !to.frames.empty();
 }
@@ -399,15 +392,7 @@ std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& fi
     } else if (good && av_new_packet(packet, int(file.size())) >= 0) {
         std::memcpy(packet->data, file.data(), file.size());
         if (avcodec_send_packet(context, packet) >= 0 && (avcodec_send_packet(context, nullptr), avcodec_receive_frame(context, frame)) >= 0) {
-            // Lists can be older than the picture: never read past its edge.
-            int count = std::min({e.frames, frame->width / std::max(1, e.width), MOST_FRAMES});
-            int rest = std::max(0, std::min(e.rest, frame->width / std::max(1, e.width) - 1));
-            if (still || count < 2) cut(frame, e, e.strip ? rest : 0, 1, *out);
-            else if (cut(frame, e, 0, count, *out)) {
-                for (int i = 1; i <= count; i++) out->ends.push_back(i * e.millis);
-                out->rest = rest;
-                if (rest >= count && cut(frame, e, rest, 1, *out)) out->rest = count;
-            }
+            single(frame, e, still, *out);
         }
     }
     if (out->ends.size() > 1) out->rounds = std::max(1, std::min(4, 6000 / std::max(1, out->ends.back())));

@@ -41,8 +41,9 @@ With the PS5's FTP server and ShadowMount running:
 The app writes what happened in `dgg.log`, in its own folder or in its `/download0` storage.
 
 ## Can't do yet
-Twitch and YouTube streams (they are listed, but can't be played). Polls and whispers aren't on the phone page yet. Four emotes that only come as AVIF pictures (BINGQILIN, RaveDoge, SHROOMSTINY, Smadge) show as their names on the PS5, because its toolkit has no reader for them; the laptop copy shows them.
+Twitch and YouTube streams (they are listed, but can't be played). Polls and whispers aren't on the phone page yet.
 
 ## Building
 `tools/build-tile.sh` makes the tile app, using the packing tools from ps5-native-app-boilerplate (GPL-3.0) in `../ps5-template`. `tools/build.sh` makes a version for the websrv launcher. `tools/build.sh laptop` makes a copy for testing on this computer.
+AVIF emotes are opened by [dav1d](https://code.videolan.org/videolan/dav1d) 1.5.5 (BSD licence, copyright VideoLAN and dav1d authors), unpacked in `../dav1d` and built by `tools/build-dav1d.sh`.
 The video library inside uses the GPL licence, so sharing the app means sharing its code too.
