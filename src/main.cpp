@@ -18,6 +18,11 @@ extern "C" {
 extern "C" int sceSystemServicePowerTick(void);
 #endif
 
+// A test copy can be built to close by itself after this many seconds.
+#ifndef DGG_LIMIT
+#define DGG_LIMIT 0
+#endif
+
 static const int W = 1920, H = 1080, SIDE = 480;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
     QUIET{0x98, 0xA2, 0xB6}, ACCENT{0x5C, 0xB0, 0xFF}, LIVE{0xE5, 0x38, 0x3B}, GREEN{0x8B, 0xC3, 0x4A}, GOLD{0xF2, 0xC1, 0x4E};
@@ -258,7 +263,7 @@ int main(int argc, char** argv) {
     const char* channel = std::getenv("DGG_CHANNEL");
     const char* shot = std::getenv("DGG_SHOT");
     const char* script = std::getenv("DGG_KEYS");
-    unsigned seconds = std::getenv("DGG_SECONDS") ? unsigned(std::atoi(std::getenv("DGG_SECONDS"))) : 0;
+    unsigned seconds = std::getenv("DGG_SECONDS") ? unsigned(std::atoi(std::getenv("DGG_SECONDS"))) : DGG_LIMIT;
     player.start(assets);
     chat.start();
     streams.start(channel ? channel : "destiny");

@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$(realpath "$0")")/.."
 SDK="$(realpath "${PS5_PAYLOAD_SDK:-../ps5-toolkit/unpacked/opt/ps5-payload-sdk}")"
 HB="$SDK/target/user/homebrew"
-FLAGS=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers)
+FLAGS=(${LIMIT:+-DDGG_LIMIT=$LIMIT} -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers)
 OUT="build/${1:-ps5}"
 mkdir -p "$OUT"
 if [ "${1:-ps5}" = laptop ]; then
