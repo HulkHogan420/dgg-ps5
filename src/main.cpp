@@ -24,6 +24,9 @@ extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 #ifndef DGG_LIMIT
 #define DGG_LIMIT 0
 #endif
+#ifndef DGG_CHANNEL
+#define DGG_CHANNEL "destiny"
+#endif
 
 static const int W = 1920, H = 1080, SIDE = 480;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
@@ -215,6 +218,50 @@ static void save(const Canvas& c, const std::string& path) {
 }
 #endif
 
+#ifdef DIAG
+// A test copy that reports each start-up step, and where a crash happened.
+#include <atomic>
+#include <csetjmp>
+#include <pthread.h>
+extern "C" void diagImports(void);
+extern "C" size_t memory_taken(void);
+extern "C" int sceKernelAvailableFlexibleMemorySize(size_t*);
+static void memoryLine() {
+    size_t left = 0;
+    sceKernelAvailableFlexibleMemorySize(&left);
+    logLine("memory: %zu MB taken, %zu MB left", memory_taken() >> 20, left >> 20);
+}
+extern "C" void diagLine(const char* name, const void* linked, const void* looked) {
+    logLine("import %s %p %p", name, linked, looked);
+}
+int main(int, char**);
+static void crashed(int kind, siginfo_t* about, void* context) {
+    auto base = reinterpret_cast<uintptr_t>(&main);
+    logLine("CRASH signal %d at address %p, main is at %#lx", kind, about ? about->si_addr : nullptr, base);
+    auto* words = static_cast<uintptr_t*>(context);
+    for (int i = 0; context && i < 64; i++) if (words[i]) logLine("  context %d: %#lx", i, words[i]);
+    _Exit(1);
+}
+extern pthread_t diagThread;
+extern std::atomic<bool> diagInside;
+/** Runs on a stuck thread: lists where it is and which calls led there. */
+static void whereabouts(int, siginfo_t*, void* context) {
+    auto* words = static_cast<uintptr_t*>(context);
+    logLine("STUCK at %#lx, main is at %#lx", words[28], reinterpret_cast<uintptr_t>(&main));
+    uintptr_t frame = words[17];
+    for (int i = 0; i < 24 && frame > 0x10000 && frame % 8 == 0; i++) {
+        auto* here = reinterpret_cast<uintptr_t*>(frame);
+        if (!here[1]) break;
+        logLine("  from %#lx", here[1]);
+        if (here[0] <= frame || here[0] - frame > 0x100000) break;
+        frame = here[0];
+    }
+}
+#define STEP(name) (logLine("step: %s", name), memoryLine())
+#else
+#define STEP(name)
+#endif
+
 int main(int argc, char** argv) {
     // The app's own folder: given by the launcher, where we were started, or the usual place.
     // Some launchers put it first in the list and others second.
@@ -232,17 +279,33 @@ int main(int argc, char** argv) {
     logLine("DGG 0.1 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
+#ifdef DIAG
+    diagImports();
+    logLine("imports listed");
+    struct sigaction watch{};
+    watch.sa_sigaction = crashed;
+    watch.sa_flags = SA_SIGINFO;
+    for (int kind : {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGSYS, SIGABRT}) sigaction(kind, &watch, nullptr);
+    watch.sa_sigaction = whereabouts;
+    sigaction(SIGUSR1, &watch, nullptr);
+    STEP("crash report on");
+#endif
     // A dropped connection must not close the app.
     std::signal(SIGPIPE, SIG_IGN);
 
+    STEP("hints");
     SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    STEP("screen");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
         logLine("No screen: %s", SDL_GetError());
         return 1;
     }
+    STEP("sound");
     if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) logLine("No sound: %s", SDL_GetError());
+    STEP("controller");
     if (SDL_InitSubSystem(SDL_INIT_JOYSTICK) != 0) logLine("No controller: %s", SDL_GetError());
+    STEP("window");
     SDL_Window* window = SDL_CreateWindow("DGG", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, 0);
     SDL_Surface* screen = window ? SDL_GetWindowSurface(window) : nullptr;
     SDL_Surface* page = SDL_CreateRGBSurfaceWithFormat(0, W, H, 32, SDL_PIXELFORMAT_ABGR8888);
@@ -257,11 +320,13 @@ int main(int argc, char** argv) {
     std::vector<uint8_t> columnDots(size_t(SIDE) * H * 4);
     Canvas columnPage{columnDots.data(), SIDE, H, SIDE * 4};
 
+    STEP("fonts");
     Text text;
     if (!text.start(assets)) {
         logLine("The assets folder is missing beside the app");
         return 1;
     }
+    STEP("network");
     netStart(assets);
     Player player;
     Streams streams(player);
@@ -270,10 +335,14 @@ int main(int argc, char** argv) {
     const char* shot = std::getenv("DGG_SHOT");
     const char* script = std::getenv("DGG_KEYS");
     unsigned seconds = std::getenv("DGG_SECONDS") ? unsigned(std::atoi(std::getenv("DGG_SECONDS"))) : DGG_LIMIT;
+    STEP("player");
     player.start(assets);
+    STEP("chat");
     chat.start();
-    streams.start(channel ? channel : "destiny");
+    STEP("streams");
+    streams.start(channel ? channel : DGG_CHANNEL);
 
+    STEP("loop");
     ChatColumn column(text);
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
@@ -376,6 +445,17 @@ int main(int argc, char** argv) {
             report = now;
             if (show.live && !paused) logLine("Last minute: %d pictures shown, %d skipped", player.shown.exchange(0), player.dropped.exchange(0));
         }
+#ifdef DIAG
+        static Uint32 told = 0;
+        if (now - told > 5000) {
+            told = now;
+            memoryLine();
+            static int stuck = 0;
+            stuck = diagInside ? stuck + 1 : 0;
+            if (stuck == 2 || stuck == 4) pthread_kill(diagThread, SIGUSR1);
+            logLine("so far: %d pictures shown, %d skipped, sound level %.2f, %d controllers", player.shown.load(), player.dropped.load(), player.soundLevel(), SDL_NumJoysticks());
+        }
+#endif
         if (!again) { SDL_Delay(4); continue; }
         again = false;
 

@@ -1,3 +1,5 @@
+#include <atomic>
+#include <pthread.h>
 #include "net.h"
 #include <curl/curl.h>
 #include <poll.h>
@@ -65,7 +67,17 @@ static size_t collect(char* data, size_t size, size_t count, void* to) {
     return size * count;
 }
 
+#ifdef DIAG
+pthread_t diagThread;
+std::atomic<bool> diagInside{false};
+#endif
+
 bool httpGet(const std::string& url, std::string& body, long* status) {
+#ifdef DIAG
+    diagThread = pthread_self();
+    diagInside = true;
+    struct Out { ~Out() { diagInside = false; } } out;
+#endif
     body.clear();
     long code = 0;
     CURL* curl = prepare(url);
