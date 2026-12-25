@@ -28,6 +28,17 @@ struct Json {
         return reader.value(value, 0) ? value : Json();
     }
 
+    /** Text ready to go inside JSON, with its quotation marks. */
+    static std::string quote(const std::string& s) {
+        std::string out = "\"";
+        for (char c : s) {
+            if (c == '"' || c == '\\') { out += '\\'; out += c; }
+            else if ((unsigned char)c >= 0x20) out += c;
+            else out += ' ';
+        }
+        return out + '"';
+    }
+
 private:
     struct Reader {
         const char* p;

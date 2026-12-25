@@ -6,8 +6,11 @@
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include "chat.h"
+#include "keyboard.h"
 #include "net.h"
+#include "phone.h"
 #include "player.h"
 #include "streams.h"
 #include "text.h"
@@ -23,6 +26,10 @@ extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 // A test copy can be built to close by itself after this many seconds.
 #ifndef DGG_LIMIT
 #define DGG_LIMIT 0
+#endif
+// A test copy can also press buttons by itself, the same way as DGG_KEYS.
+#ifndef DGG_SCRIPT
+#define DGG_SCRIPT nullptr
 #endif
 #ifndef DGG_CHANNEL
 #define DGG_CHANNEL "destiny"
@@ -184,7 +191,7 @@ private:
 
 // ---- What the buttons do --------------------------------------------------------------------
 
-enum Button { NONE = -1, CROSS = 0, CIRCLE = 1, SQUARE = 2, TRIANGLE = 3, TOUCH = 4, OPTIONS = 6, UP = 11, DOWN = 12, LEFT = 13, RIGHT = 14 };
+enum Button { NONE = -1, CROSS = 0, CIRCLE = 1, SQUARE = 2, TRIANGLE = 3, TOUCH = 4, OPTIONS = 6, L1 = 9, R1 = 10, UP = 11, DOWN = 12, LEFT = 13, RIGHT = 14 };
 
 /** A USB keyboard or the TV's own remote. */
 static int fromKey(SDL_Keycode key) {
@@ -194,6 +201,7 @@ static int fromKey(SDL_Keycode key) {
         case SDLK_q: return SQUARE;
         case SDLK_c: case SDLK_TAB: return TRIANGLE;
         case SDLK_i: return TOUCH;
+        case SDLK_w: return R1;
         case SDLK_ESCAPE: return OPTIONS;
         case SDLK_UP: return UP;
         case SDLK_DOWN: return DOWN;
@@ -206,6 +214,43 @@ static int fromKey(SDL_Keycode key) {
 static bool there(const std::string& path) {
     struct stat about;
     return stat(path.c_str(), &about) == 0;
+}
+
+/** Where the login key is kept, so the user logs in once. */
+static std::vector<std::string> keyPlaces(const std::string& folder) {
+#ifdef TILE
+    return {"/download0/login", folder + "/login"};
+#else
+    return {folder + "/login"};
+#endif
+}
+
+static std::string readKey(const std::string& folder) {
+    for (const std::string& place : keyPlaces(folder)) if (FILE* f = std::fopen(place.c_str(), "r")) {
+        char text[200] = "";
+        size_t got = std::fread(text, 1, sizeof text - 1, f);
+        std::fclose(f);
+        if (Chat::plausible(std::string(text, got))) return std::string(text, got);
+    }
+    return "";
+}
+
+static void forgetKey(const std::string& folder) {
+    for (const std::string& place : keyPlaces(folder)) std::remove(place.c_str());
+}
+
+static bool keepKey(const std::string& folder, const std::string& key) {
+    forgetKey(folder);
+    for (const std::string& place : keyPlaces(folder)) {
+        FILE* f = std::fopen(place.c_str(), "w");
+        if (!f) continue;
+        chmod(place.c_str(), 0600);
+        bool good = std::fwrite(key.data(), 1, key.size(), f) == key.size();
+        good = std::fclose(f) == 0 && good;
+        if (good && readKey(folder) == key) return true;
+        std::remove(place.c_str());
+    }
+    return false;
 }
 
 #ifndef __PROSPERO__
@@ -276,7 +321,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.1 starting");
+    logLine("DGG 0.2 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -334,11 +379,27 @@ int main(int argc, char** argv) {
     const char* channel = std::getenv("DGG_CHANNEL");
     const char* shot = std::getenv("DGG_SHOT");
     const char* script = std::getenv("DGG_KEYS");
+    if (!script) script = DGG_SCRIPT;
     unsigned seconds = std::getenv("DGG_SECONDS") ? unsigned(std::atoi(std::getenv("DGG_SECONDS"))) : DGG_LIMIT;
     STEP("player");
     player.start(assets);
     STEP("chat");
+    std::string savedKey = readKey(folder);
+    if (!savedKey.empty()) chat.login(savedKey);
     chat.start();
+    Phone phone;
+    std::mutex freshLock;
+    std::string freshKey;
+    phone.onKey = [&](const std::string& key) -> std::string {
+        if (!Chat::plausible(key)) return "That doesn't look like a login key. Copy the whole key and nothing else.";
+        std::lock_guard<std::mutex> hold(freshLock);
+        freshKey = key;
+        chat.login(key);
+        return "Got it. Your TV shows whether DGG accepted the key.";
+    };
+    phone.onSay = [&](const std::string& words) -> std::string {
+        return chat.say(words) ? "Sent. It appears in the chat on your TV." : "Not sent. Log in first, and check that the TV says chat is connected.";
+    };
     STEP("streams");
     streams.start(channel ? channel : DGG_CHANNEL);
 
@@ -348,13 +409,77 @@ int main(int argc, char** argv) {
     unsigned chatVersion = 0, showVersion = 0;
     bool chatOn = true, paused = false, running = true, again = true, columnAgain = true, wasWaiting = false;
     Uint32 infoUntil = SDL_GetTicks() + 8000, quitUntil = 0, held = 0, tick = 0, report = SDL_GetTicks(), scrolledAt = 0;
-    int direction = 0, stick = 0;
+    int direction = 0, stick = 0, lean = 0;
     std::shared_ptr<Picture> last;
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE } panel = NOTHING;
+    int choice = 0;
+    Keyboard keyboard;
+    std::string sentLast, notice, me;
+    bool chatReady = false;
+    Chat::View::Login login = Chat::View::Out;
+    Uint32 noticeUntil = 0;
     const Uint32 began = SDL_GetTicks();
+
+    auto tell = [&](const std::string& words) { notice = words; noticeUntil = SDL_GetTicks() + 5000; again = true; };
+    auto showPanel = [&](Panel next) {
+        panel = next;
+        if (next == PHONE) phone.open(); else phone.close();
+        if (next == WRITING && !chatOn) { chatOn = true; player.space(W - SIDE, (W - SIDE) * 9 / 16); columnAgain = true; }
+    };
+
+    // The buttons while a menu, the keyboard or the phone panel is open.
+    auto pressPanel = [&](int button) {
+        if (button == CIRCLE || button == OPTIONS) { showPanel(NOTHING); return; }
+        if (panel == QUALITY) {
+            int count = int(show.sizes.size());
+            if (button == SQUARE) showPanel(NOTHING);
+            else if (count && (button == UP || button == DOWN)) choice = (choice + (button == UP ? -1 : 1) + count) % count;
+            else if (count && button == CROSS) {
+                streams.quality(show.sizes[size_t(std::min(choice, count - 1))]);
+                showPanel(NOTHING);
+            }
+        } else if (panel == WRITING) {
+            switch (button) {
+                case UP: keyboard.move(0, -1); break;
+                case DOWN: keyboard.move(0, 1); break;
+                case LEFT: keyboard.move(-1, 0); break;
+                case RIGHT: keyboard.move(1, 0); break;
+                case SQUARE: keyboard.remove(); break;
+                case TRIANGLE: keyboard.write(" "); break;
+                case L1: keyboard.capital(); break;
+                case CROSS:
+                    switch (keyboard.press()) {
+                        case Keyboard::Send:
+                            if (keyboard.words.find_first_not_of(' ') == std::string::npos) break;
+                            if (!chat.say(keyboard.words)) { tell("Chat isn't connected right now. Try again in a moment."); break; }
+                            sentLast = keyboard.words;
+                            keyboard.words.clear();
+                            column.newest();
+                            columnAgain = true;
+                            showPanel(NOTHING);
+                            break;
+                        case Keyboard::UsePhone: showPanel(PHONE); break;
+                        case Keyboard::LogOut:
+                            if (!keyboard.sure) { keyboard.sure = true; break; }
+                            keyboard.sure = false;
+                            keyboard.words.clear();
+                            sentLast.clear();
+                            forgetKey(folder);
+                            chat.login("");
+                            showPanel(NOTHING);
+                            tell("Logged out");
+                            break;
+                        default: break;
+                    }
+                    break;
+            }
+        }
+    };
 
     auto press = [&](int button) {
         Uint32 now = SDL_GetTicks();
         again = true;
+        if (panel != NOTHING) { pressPanel(button); return; }
         if (button != OPTIONS) quitUntil = 0;
         switch (button) {
             case CROSS:
@@ -364,7 +489,12 @@ int main(int argc, char** argv) {
                 infoUntil = now + 4000;
                 break;
             case CIRCLE: column.newest(); columnAgain = true; infoUntil = now; break;
-            case SQUARE: if (!paused) streams.lowerQuality(); infoUntil = now + 5000; break;
+            case SQUARE:
+                if (paused || !show.live || show.sizes.empty()) { tell("There's nothing playing to change the quality of"); break; }
+                choice = int(std::find(show.sizes.begin(), show.sizes.end(), show.height) - show.sizes.begin()) % int(show.sizes.size());
+                showPanel(QUALITY);
+                break;
+            case R1: showPanel(login == Chat::View::In ? WRITING : PHONE); break;
             case TRIANGLE:
                 chatOn = !chatOn;
                 player.space(chatOn ? W - SIDE : W, chatOn ? (W - SIDE) * 9 / 16 : H);
@@ -395,20 +525,29 @@ int main(int argc, char** argv) {
                 case SDL_JOYDEVICEADDED: SDL_JoystickOpen(event.jdevice.which); logLine("Controller connected"); break;
                 case SDL_JOYDEVICEREMOVED:
                     if (SDL_Joystick* gone = SDL_JoystickFromInstanceID(event.jdevice.which)) SDL_JoystickClose(gone);
-                    direction = stick = 0;
+                    direction = stick = lean = 0;
                     break;
                 case SDL_JOYBUTTONDOWN:
                     press(event.jbutton.button);
-                    if (event.jbutton.button == UP || event.jbutton.button == DOWN) { direction = event.jbutton.button; held = now + 350; }
+                    if (event.jbutton.button == UP || event.jbutton.button == DOWN || (panel == WRITING && (event.jbutton.button == LEFT || event.jbutton.button == RIGHT || event.jbutton.button == SQUARE))) { direction = event.jbutton.button; held = now + 350; }
                     break;
                 case SDL_JOYBUTTONUP: if (event.jbutton.button == direction) direction = 0; break;
                 case SDL_JOYAXISMOTION:
+                    // The left stick works like the arrows, in menus and on the keyboard.
+                    if (event.jaxis.axis < 2 && panel != NOTHING) {
+                        bool across = event.jaxis.axis == 0;
+                        int value = event.jaxis.value, to = value < 0 ? (across ? LEFT : UP) : (across ? RIGHT : DOWN);
+                        if (std::abs(value) > 20000 && !lean) { lean = to; press(to); direction = to; held = now + 350; }
+                        else if (std::abs(value) < 12000 && lean && (across ? lean == LEFT || lean == RIGHT : lean == UP || lean == DOWN)) { if (direction == lean) direction = 0; lean = 0; }
+                    } else if (event.jaxis.axis < 2 && std::abs(event.jaxis.value) < 12000) lean = 0;
                     if (event.jaxis.axis == 3) stick = std::abs(event.jaxis.value) > 9000 ? event.jaxis.value : 0;
                     break;
                 case SDL_KEYDOWN: press(fromKey(event.key.keysym.sym)); break;
             }
         }
-        if (direction && SDL_TICKS_PASSED(now, held)) { press(direction); held = now + 60; }
+        // Held left, right and delete only repeat on the keyboard: elsewhere they'd skip channels.
+        if (direction != UP && direction != DOWN && panel != WRITING) direction = 0;
+        if (direction && SDL_TICKS_PASSED(now, held)) { press(direction); held = now + (panel == NOTHING ? 60 : 110); }
         if (stick && chatOn && now - scrolledAt >= 16) {
             column.move(-stick * 30 / 32768);
             scrolledAt = now;
@@ -417,7 +556,7 @@ int main(int argc, char** argv) {
         // Tests press buttons with DGG_KEYS, such as "20:3 25:6": the second, then the button.
         if (script && *script) {
             int when = 0, button = 0, used = 0;
-            if (std::sscanf(script, "%d:%d %n", &when, &button, &used) >= 2 && now - began >= Uint32(when) * 1000) { press(button); script += used; }
+            if (std::sscanf(script, "%d:%d%n%*[ ,]%n", &when, &button, &used, &used) >= 2 && now - began >= Uint32(when) * 1000) { press(button); script += used; }
         }
         if (seconds && now - began > seconds * 1000) running = false;
 #ifdef __PROSPERO__
@@ -428,7 +567,33 @@ int main(int argc, char** argv) {
 #endif
 
         Chat::View freshChat;
-        if (chat.changed(chatVersion, freshChat)) { column.update(std::move(freshChat)); again = columnAgain = true; }
+        if (chat.changed(chatVersion, freshChat)) {
+#ifndef __PROSPERO__
+            // Shows the keyboard in tests. Nothing can be sent this way: chat itself stays logged out.
+            if (std::getenv("DGG_PRETEND")) { freshChat.login = Chat::View::In; freshChat.me = "tester"; }
+#endif
+            if (!freshChat.trouble.empty() && freshChat.trouble != notice) {
+                tell(freshChat.trouble);
+                // Gives the words back, so they needn't be written again.
+                if (keyboard.words.empty()) keyboard.words = sentLast;
+            }
+            me = freshChat.me;
+            chatReady = freshChat.connected;
+            if (freshChat.login != login) {
+                login = freshChat.login;
+                std::string key;
+                if (login == Chat::View::In || login == Chat::View::Refused) { std::lock_guard<std::mutex> hold(freshLock); key.swap(freshKey); }
+                if (login == Chat::View::In) {
+                    logLine("Logged in to chat");
+                    bool kept = key.empty() || keepKey(folder, key);
+                    tell("Logged in as " + me + (kept ? "" : ", but only until DGG closes: the key couldn't be saved"));
+                } else if (login == Chat::View::Refused) {
+                    logLine("Chat didn't accept the login key");
+                    tell(key.empty() ? "DGG no longer accepts your saved login key. Press R1 to log in again." : "DGG didn't accept that login key");
+                }
+                if (panel == WRITING && login != Chat::View::In) showPanel(NOTHING);
+            }
+            column.update(std::move(freshChat)); again = columnAgain = true; }
         if (streams.changed(showVersion, show)) again = true;
         bool waiting = player.waiting();
         if (waiting != wasWaiting) again = true;
@@ -441,6 +606,7 @@ int main(int argc, char** argv) {
         if (info != hadInfo || asking != hadAsking) again = true;
         hadInfo = info;
         hadAsking = asking;
+        if (!notice.empty() && now >= noticeUntil) { notice.clear(); again = true; }
         if (now - report > 60000) {
             report = now;
             if (show.live && !paused) logLine("Last minute: %d pictures shown, %d skipped", player.shown.exchange(0), player.dropped.exchange(0));
@@ -498,13 +664,55 @@ int main(int argc, char** argv) {
                 text.draw(canvas, right + 28, y + 11, facts, 26, QUIET);
             }
             text.draw(canvas, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
-            std::string help = std::string(paused ? "✕ Play" : "✕ Pause") + "     △ " + (chatOn ? "Hide chat" : "Show chat") + "     □ Quality     ◀ ▶ Channel" +
+            std::string help = std::string(paused ? "✕ Play" : "✕ Pause") + "     △ " + (chatOn ? "Hide chat" : "Show chat") + "     □ Quality     R1 " + (login == Chat::View::In ? "Write" : "Log in") + "     ◀ ▶ Channel" +
                 (chatOn ? "     ▲ ▼ Scroll chat" : "") + "     Options  Close";
             text.draw(canvas, x, y + 132, text.fit(help, 24, room), 24, QUIET);
         }
         if (chatOn) {
             if (columnAgain) { column.draw(columnPage, 0); columnAgain = false; }
             canvas.copy(columnDots.data(), SIDE * 4, W - SIDE, 0, SIDE, H);
+        }
+        if (panel == QUALITY && show.sizes.empty()) showPanel(NOTHING);
+        if (panel == QUALITY) {
+            int count = int(show.sizes.size()), tall = 150 + count * 68, x = (wide - 480) / 2, y = std::max(20, (high - tall) / 2);
+            choice = std::min(choice, count - 1);
+            canvas.rounded(x, y, 480, tall, 24, BAR);
+            text.draw(canvas, x + 36, y + 24, "Picture quality", 34, WHITE, true);
+            for (int i = 0; i < count; i++) {
+                int at = y + 88 + i * 68;
+                bool on = i == choice;
+                canvas.rounded(x + 24, at, 432, 60, 14, on ? ACCENT : CARD);
+                text.draw(canvas, x + 48, at + 9, std::to_string(show.sizes[size_t(i)]) + "p", 30, on ? BACK : WHITE, true);
+                if (show.sizes[size_t(i)] == show.height) text.draw(canvas, x + 432 - text.width("Playing", 24), at + 14, "Playing", 24, on ? BACK : QUIET);
+            }
+            text.draw(canvas, x + 36, y + tall - 48, "✕ Choose     ○ Close", 24, QUIET);
+        } else if (panel == WRITING) {
+            const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
+            keyboard.draw(canvas, text, 0, H - Keyboard::HIGH, W - SIDE, me, colours);
+        } else if (panel == PHONE) {
+            Phone::View page = phone.view();
+            bool in = login == Chat::View::In;
+            int x = (wide - 1080) / 2, y = 150;
+            canvas.rounded(x, y, 1080, 640, 24, BAR);
+            text.draw(canvas, x + 48, y + 36, in ? "Type on your phone" : "Log in to chat", 42, WHITE, true);
+            if (page.address.empty()) text.draw(canvas, x + 48, y + 130, "The page for your phone couldn't start. Close this and try again.", 28, WHITE);
+            else {
+                text.draw(canvas, x + 48, y + 116, "1   On a phone on the same Wi-Fi, open this in the browser:", 28, QUIET);
+                text.draw(canvas, x + 92, y + 158, "http://" + page.address, 44, ACCENT, true);
+                text.draw(canvas, x + 48, y + 242, "2   Type this code there:", 28, QUIET);
+                text.draw(canvas, x + 92, y + 284, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
+                text.draw(canvas, x + 48, y + 376, in ? "3   Write your message and send it" : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
+                if (!in) text.draw(canvas, x + 92, y + 416, "Paste it into the page on your phone.", 28, QUIET);
+            }
+            std::string state = in ? "Logged in as " + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
+                chatReady ? "Waiting for your phone..." : "Connecting to chat...";
+            text.draw(canvas, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
+            text.draw(canvas, x + 48, y + 572, "○ Close", 24, QUIET);
+        }
+        if (!notice.empty() && !asking) {
+            int long_ = text.width(notice, 30, true), x = std::max(20, (wide - long_) / 2);
+            canvas.rounded(x - 32, 48, long_ + 64, 76, 22, RAISED);
+            text.draw(canvas, x, 64, notice, 30, WHITE, true);
         }
         if (asking) {
             std::string ask = "Press Options again to close DGG";
@@ -526,6 +734,7 @@ int main(int argc, char** argv) {
 #endif
     }
     logLine("Closing: %d pictures shown, %d skipped, sound level %.2f", player.shown.load(), player.dropped.load(), player.soundLevel());
+    phone.close();
     streams.stop();
     chat.stop();
     last = nullptr;

@@ -9,7 +9,7 @@ export PS5_PAYLOAD_SDK="$ROOT/ps5-toolkit/unpacked/opt/ps5-payload-sdk"
 SDK="$PS5_PAYLOAD_SDK"; HB="$SDK/target/user/homebrew"; L="$SDK/target/lib"
 OUT=build/tile; APP=dist/PPSA93947
 mkdir -p $OUT/o
-CC=(sh "$ROOT/ps5-template/tooling/prospero-clang18" -O2 -fPIC -ffunction-sections -fdata-sections -D__PROSPERO__ -DTILE -DDGG_LIMIT=${LIMIT:-0} ${DIAG:+-DDIAG -DDGG_CHANNEL="\"${CHANNEL:-destiny}\""} -Wall -Wextra -Wno-missing-field-initializers -I"$HB/include" -I"$HB/include/freetype2")
+CC=(sh "$ROOT/ps5-template/tooling/prospero-clang18" -O2 -fPIC -ffunction-sections -fdata-sections -D__PROSPERO__ -DTILE -DDGG_LIMIT=${LIMIT:-0} ${DIAG:+-DDIAG ${KEYS:+-DDGG_SCRIPT="\"${KEYS// /,}\""} -DDGG_CHANNEL="\"${CHANNEL:-destiny}\""} -Wall -Wextra -Wno-missing-field-initializers -I"$HB/include" -I"$HB/include/freetype2")
 if [ ! -x $OUT/native-tool ]; then clang++-18 -std=c++20 -O2 "$NATIVE"/{native_app_builder,self_container,elf_object,sce_module_writer}.cpp -lz -o $OUT/native-tool; fi
 if [ ! -f $OUT/libc.prx ]; then
     clang++-18 -std=c++20 -O2 "$NATIVE/libc_builder.cpp" -o $OUT/libc-builder

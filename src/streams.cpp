@@ -89,9 +89,11 @@ void Streams::step(int by) {
     wake();
 }
 
-void Streams::lowerQuality() {
+void Streams::quality(int height) {
     std::lock_guard<std::mutex> hold(lock);
-    limit = limit == 1080 ? 720 : limit == 720 ? 480 : 1080;
+    limit = height;
+    // Already playing that one: no need to load it again.
+    if (view.height == height) return;
     view.status = "Loading...";
     wake();
 }
@@ -167,6 +169,7 @@ void Streams::follow() {
             view.name = channel == "destiny" ? "Destiny" : json["user"]["username"].str(view.name);
             if (!live) {
                 view.height = 0;
+                view.sizes.clear();
                 view.status = elsewhere == "youtube" ? "Live on YouTube, which this version can't play yet" :
                     !elsewhere.empty() ? "Live on " + elsewhere + ", which this version can't play yet" : view.name + " is offline";
             }
@@ -193,6 +196,8 @@ void Streams::follow() {
             std::lock_guard<std::mutex> hold(lock);
             if (wish != asked) continue;
             view.height = best->height;
+            view.sizes.clear();
+            for (const Size& size : all) if (size.height > 1 && (view.sizes.empty() || view.sizes.back() != size.height)) view.sizes.push_back(size.height);
             view.status.clear();
             version++;
             if (held) player.stop();

@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <mutex>
@@ -160,8 +161,10 @@ bool Socket::connect(const std::string& host, const std::string& path, const std
     std::string key;
     for (int i = 0; i < 21; i++) key += letters[dice()() % 64];
     key += "A==";
+    std::string login = cookie ? cookie() : "";
+    if (!login.empty()) login = "\r\nCookie: " + login;
     if (!write("GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
-               "\r\nSec-WebSocket-Version: 13\r\nOrigin: https://www.destiny.gg\r\nUser-Agent: DGG-PS5/0.1\r\n\r\n")) return false;
+               "\r\nSec-WebSocket-Version: 13\r\nOrigin: https://www.destiny.gg\r\nUser-Agent: DGG-PS5/0.1" + login + "\r\n\r\n")) return false;
     char part[4096];
     for (int waited = 0; waited < 20 && !stop;) {
         int got = read(part, sizeof part, 500);
@@ -171,7 +174,10 @@ bool Socket::connect(const std::string& host, const std::string& path, const std
         size_t end = left.find("\r\n\r\n");
         if (end == std::string::npos) continue;
         bool agreed = left.compare(0, 12, "HTTP/1.1 101") == 0;
-        if (!agreed) logLine("%s refused: %s", host.c_str(), left.substr(0, 30).c_str());
+        if (!agreed) {
+            logLine("%s refused: %s", host.c_str(), left.substr(0, 30).c_str());
+            if (onRefused && left.size() > 12) onRefused(std::atoi(left.c_str() + 9));
+        }
         left.erase(0, end + 4);
         return agreed;
     }
@@ -213,12 +219,13 @@ void Socket::listen(const std::atomic<bool>& stop) {
                 message.clear();
             }
         }
-        int got = read(&part[0], int(part.size()), 500);
+        if (onTurn && !onTurn()) return;
+        int got = read(&part[0], int(part.size()), 100);
         if (got < 0) return;
         left.append(part, 0, size_t(got));
         quiet = got ? 0 : quiet + 1;
         // Nothing for 90 seconds, not even a check that we're here.
-        if (quiet > 180) return;
+        if (quiet > 900) return;
     }
 }
 

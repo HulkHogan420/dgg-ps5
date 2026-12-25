@@ -18,10 +18,16 @@ class Socket {
 public:
     std::function<void()> onOpen, onClose;
     std::function<void(const std::string&)> onText;
+    /** Called several times a second while connected; false closes the connection. */
+    std::function<bool()> onTurn;
+    /** Gives the login cookie to connect with, or nothing. Never logged. */
+    std::function<std::string()> cookie;
+    /** The site said no to connecting, with this answer number. */
+    std::function<void(int)> onRefused;
 
     /** Returns only after [stop] turns true. */
     void run(const std::string& host, const std::string& path, const std::atomic<bool>& stop);
-    /** Only from inside onText. */
+    /** Only from inside onText or onTurn. */
     void send(const std::string& text) { frame(1, text); }
 
 private:

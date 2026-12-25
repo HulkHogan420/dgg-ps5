@@ -1,6 +1,7 @@
 #include "chat.h"
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include "json.h"
 #include "net.h"
 
@@ -30,11 +31,61 @@ void Chat::start() {
         wire.onClose = [this] {
             std::lock_guard<std::mutex> hold(lock);
             connected = false;
+            me.clear();
+            // A message that didn't get out in time is not sent later by surprise.
+            if (!outgoing.empty()) trouble = "Chat disconnected, so that wasn't sent.";
+            outgoing.clear();
             version++;
+        };
+        wire.cookie = [this] {
+            std::lock_guard<std::mutex> hold(lock);
+            renew = false;
+            return key.empty() || state == View::Refused ? std::string() : "authtoken=" + key;
+        };
+        wire.onRefused = [this](int answer) {
+            std::lock_guard<std::mutex> hold(lock);
+            // Carry on reading without the key.
+            if ((answer == 401 || answer == 403) && !key.empty()) { state = View::Refused; version++; }
+        };
+        wire.onTurn = [this] {
+            std::vector<std::string> now;
+            {
+                std::lock_guard<std::mutex> hold(lock);
+                if (renew) return false;
+                now.swap(outgoing);
+            }
+            for (const std::string& text : now) socket->send(text);
+            return true;
         };
         wire.run("chat.destiny.gg", "/ws", stopping);
         socket = nullptr;
     });
+}
+
+bool Chat::plausible(const std::string& key) {
+    return key.size() >= 16 && key.size() <= 128 && std::all_of(key.begin(), key.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    });
+}
+
+void Chat::login(const std::string& fresh) {
+    std::lock_guard<std::mutex> hold(lock);
+    key = plausible(fresh) ? fresh : "";
+    state = key.empty() ? View::Out : View::Checking;
+    me.clear();
+    trouble.clear();
+    outgoing.clear();
+    renew = true;
+    version++;
+}
+
+bool Chat::say(const std::string& text) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (!connected || me.empty() || text.empty() || outgoing.size() > 4) return false;
+    trouble.clear();
+    version++;
+    outgoing.push_back("MSG {\"data\":" + Json::quote(text) + "}");
+    return true;
 }
 
 void Chat::stop() {
@@ -50,6 +101,9 @@ bool Chat::changed(unsigned& known, View& view) {
     view.pinned = pinned;
     view.people = int(people.size());
     view.connected = connected;
+    view.me = me;
+    view.login = state;
+    view.trouble = trouble;
     return true;
 }
 
@@ -102,6 +156,25 @@ void Chat::event(const std::string& name, const std::string& data) {
             size_t space = old.text.find(' ');
             if (space != std::string::npos && old.text.compare(0, 7, "HISTORY")) event(old.text.substr(0, space), old.text.substr(space + 1));
         }
+        return;
+    }
+    if (name == "ME") {
+        me = json["nick"].str();
+        if (!key.empty() && state != View::Refused) state = me.empty() ? View::Refused : View::In;
+        return;
+    }
+    if (name == "ERR") {
+        static const std::map<std::string, const char*> known{
+            {"nopermission", "You don't have permission to do that."}, {"needlogin", "Log in first."},
+            {"msgempty", "The message is empty."}, {"msgtoolong", "That's too long. The limit is 512 characters."},
+            {"invalidmsg", "Chat couldn't accept that message."}, {"throttled", "Slow down a little. You're sending too fast."},
+            {"duplicate", "That's the same as your last message."}, {"submode", "Chat is in subscriber only mode."},
+            {"muted", "You are muted."}, {"banned", "You are banned from chat. See your profile for details."},
+            {"toomanyconnections", "Too many chats open. Close one on another device."},
+            {"nochatting", "Your account can't chat yet. Pick a username on your profile first."}};
+        std::string why = json["description"].str(json.str("unknown"));
+        auto found = known.find(why);
+        trouble = found != known.end() ? found->second : "Chat said no: " + why.substr(0, 60);
         return;
     }
     if (name == "NAMES") {

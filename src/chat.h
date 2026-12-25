@@ -17,7 +17,7 @@ struct Message {
     int combo = 1;
 };
 
-/** DGG chat, read only. */
+/** DGG chat. Read only until [login] is given a key. */
 class Chat {
 public:
     void start();
@@ -28,9 +28,21 @@ public:
         std::shared_ptr<const Message> pinned;
         int people = 0;
         bool connected = false;
+        /** Who we are logged in as, or empty. */
+        std::string me;
+        enum Login { Out, Checking, In, Refused } login = Out;
+        /** What chat said about our last message, or empty. */
+        std::string trouble;
     };
     /** Gives what to show if it changed since [version]. */
     bool changed(unsigned& version, View& view);
+
+    /** Connects again with a login key from the DGG profile page, or without one if it is empty. */
+    void login(const std::string& key);
+    /** A key has only letters and digits, so nothing else can slip into the connection. */
+    static bool plausible(const std::string& key);
+    /** Sends a message as the user. False if it can't be sent now. */
+    bool say(const std::string& text);
 
     /** For tests too. */
     void line(const std::string& line);
@@ -48,6 +60,10 @@ private:
     std::deque<std::string> seenOrder;
     bool connected = false;
     unsigned version = 1;
+    std::string key, me, trouble;
+    View::Login state = View::Out;
+    std::vector<std::string> outgoing;
+    bool renew = false;
     std::atomic<bool> stopping{false};
     std::thread thread;
     class Socket* socket = nullptr;
