@@ -20,10 +20,10 @@ extern "C" {
 static const size_t MOST = size_t(64) << 20;
 static const int MOST_FRAMES = 160, TALLEST = 46;
 
-const std::vector<uint8_t>& EmotePicture::at(uint32_t age, bool& moving) const {
+const std::vector<uint8_t>& EmotePicture::at(uint32_t age, bool& moving, bool again) const {
     if (frames.size() < 2) return frames[0];
     uint32_t round = uint32_t(std::max(1, ends.back()));
-    if (age / round >= uint32_t(rounds)) return frames[size_t(rest)];
+    if (!again && age / round >= uint32_t(rounds)) return frames[size_t(rest)];
     moving = true;
     return frames[size_t(std::upper_bound(ends.begin(), ends.end(), int(age % round)) - ends.begin())];
 }

@@ -66,6 +66,8 @@ public:
     bool moving = false;
     /** How big the letters are. */
     int size = 25;
+    /** Whether every emote keeps playing, not only those in the chosen message. */
+    bool always = false;
     /** The running poll, shown instead of the pinned message. */
     std::shared_ptr<const Poll> poll;
 
@@ -88,7 +90,8 @@ public:
         const auto& all = view.messages;
         int at = int(all.size());
         if (picked) for (size_t i = 0; i < all.size(); i++) if (all[i]->id == picked->id) at = int(i);
-        for (int i = at + by; i >= 0 && i < int(all.size()); i += by) if (all[size_t(i)]->kind == Message::Said && all[size_t(i)]->combo == 1 && !all[size_t(i)]->nick.empty()) {
+        for (int i = at + by; i >= 0 && i < int(all.size()); i += by) if (all[size_t(i)]->kind == Message::Said && !all[size_t(i)]->nick.empty()) {
+            if (!picked || picked->id != all[size_t(i)]->id) pickedAt = SDL_GetTicks();
             picked = all[size_t(i)];
             follow = true;
             return true;
@@ -175,7 +178,9 @@ public:
             auto& seen = since[message.id];
             if (seen.first != message.change) seen = {message.change, now};
             int at = y;
-            for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - seen.second); at += height(line, size); }
+            // The chosen message's emotes play from the start, for as long as it's chosen.
+            const bool chosen = picked && message.id == picked->id;
+            for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - (chosen ? pickedAt : seen.second), chosen || always); at += height(line, size); }
             y -= gap;
         }
         longest = reachedTop ? std::max(0, scroll - (y + gap - top)) : scroll + 4000;
@@ -189,7 +194,7 @@ public:
         if (picked) {
             to.fill(left, to.h - 76, to.w - left, 76, BAR);
             to.fill(left, to.h - 76, to.w - left, 2, RAISED);
-            std::string keys = text.fit("✕ Reply   □ Whisper   ○ Back", 24, room);
+            std::string keys = text.fit(picked->combo > 1 ? "○ Back" : "✕ Reply   □ Whisper   ○ Back", 24, room);
             text.draw(to, left + (to.w - left - text.width(keys, 24)) / 2, to.h - 56, keys, 24, WHITE);
             return;
         }
@@ -249,14 +254,14 @@ private:
         return total;
     }
 
-    void put(Canvas& to, int x, int y, const Line& line, int size, int top, int bottom, Uint32 age) {
+    void put(Canvas& to, int x, int y, const Line& line, int size, int top, int bottom, Uint32 age, bool again = false) {
         int tall = height(line, size);
         for (const Piece& piece : line) {
             if (!piece.emote) { text.draw(to, x + piece.x, y + (tall - Text::line(size)) / 2, piece.text, size, piece.colour, piece.bold, top, bottom); continue; }
             int at = y + (tall - piece.emote->h) / 2;
             // Only what can be seen is fetched and played.
             if (at + piece.emote->h <= top || at >= bottom) continue;
-            if (auto picture = emotes.picture(piece.emote)) to.stamp(picture->at(age, moving).data(), x + piece.x, at, piece.emote->w, piece.emote->h, top, bottom);
+            if (auto picture = emotes.picture(piece.emote)) to.stamp(picture->at(age, moving, again).data(), x + piece.x, at, piece.emote->w, piece.emote->h, top, bottom);
         }
     }
 
@@ -324,6 +329,7 @@ private:
     Chat::View view, waiting;
     std::string me;
     std::shared_ptr<const Message> picked;
+    Uint32 pickedAt = 0;
     bool hasWaiting = false, follow = false;
     int scroll = 0, longest = 0;
 };
@@ -395,16 +401,17 @@ static bool keep(const std::string& folder, const char* name, const std::string&
 
 /** How the user likes the screen. */
 struct Look {
-    int left = 0, width = 1, size = 1, popups = 1;
+    int left = 0, width = 1, size = 1, popups = 1, always = 0;
     int side() const { return width == 0 ? 384 : width == 2 ? MOST_SIDE : 480; }
     int letters() const { return size == 0 ? 21 : size == 2 ? 31 : size == 3 ? 38 : 25; }
     /** Kept in the same way as the login, which allows only letters and digits. */
-    std::string packed() const { return "dggsettingsv1" + std::to_string(left) + std::to_string(width) + std::to_string(size) + std::to_string(popups); }
+    std::string packed() const { return "dggsettingsv1" + std::to_string(left) + std::to_string(width) + std::to_string(size) + std::to_string(popups) + std::to_string(always); }
     static Look from(const std::string& kept) {
         Look look;
-        if (kept.size() != 17 || kept.compare(0, 13, "dggsettingsv1")) return look;
-        auto digit = [&](size_t i, int most, int usual) { int v = kept[13 + i] - '0'; return v >= 0 && v <= most ? v : usual; };
-        look.left = digit(0, 1, 0); look.width = digit(1, 2, 1); look.size = digit(2, 3, 1); look.popups = digit(3, 1, 1);
+        // Version 1.0 and before had one setting fewer.
+        if ((kept.size() != 17 && kept.size() != 18) || kept.compare(0, 13, "dggsettingsv1")) return look;
+        auto digit = [&](size_t i, int most, int usual) { int v = 13 + i < kept.size() ? kept[13 + i] - '0' : -1; return v >= 0 && v <= most ? v : usual; };
+        look.left = digit(0, 1, 0); look.width = digit(1, 2, 1); look.size = digit(2, 3, 1); look.popups = digit(3, 1, 1); look.always = digit(4, 1, 0);
         return look;
     }
 };
@@ -487,7 +494,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.0 starting");
+    logLine("DGG 1.1 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -589,6 +596,7 @@ int main(int argc, char** argv) {
     ChatColumn column(text, emotes);
     Look look = Look::from(recall(folder, "settings"));
     column.size = look.letters();
+    column.always = look.always;
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
     bool chatOn = true, paused = false, running = true, again = true, columnAgain = true, wasWaiting = false;
@@ -723,8 +731,8 @@ int main(int argc, char** argv) {
         if (panel == PICKING) {
             auto who = column.choice();
             if (button == UP || button == DOWN) { column.pick(button == UP ? -1 : 1); columnAgain = true; }
-            else if (button == CROSS && who) answer(who->nick);
-            else if (button == SQUARE && who) { talkWith.clear(); whisper(who->nick); }
+            else if (button == CROSS && who && who->combo == 1) answer(who->nick);
+            else if (button == SQUARE && who && who->combo == 1) { talkWith.clear(); whisper(who->nick); }
             return;
         }
         if (panel == MENTIONS) {
@@ -760,15 +768,16 @@ int main(int argc, char** argv) {
             return;
         }
         if (panel == SETTINGS) {
-            turn(4);
+            turn(5);
             if (button == L1) { showPanel(NOTHING); return; }
             if (button != LEFT && button != RIGHT && button != CROSS) return;
-            int* what[4] = {&look.left, &look.width, &look.size, &look.popups};
-            const int count[4] = {2, 3, 4, 2};
-            int row = choice % 4;
+            int* what[5] = {&look.left, &look.width, &look.size, &look.always, &look.popups};
+            const int count[5] = {2, 3, 4, 2, 2};
+            int row = choice % 5;
             *what[row] = (*what[row] + (button == LEFT ? count[row] - 1 : 1)) % count[row];
             column.size = look.letters();
-            if (!chatOn && row < 3) chatOn = true;
+            column.always = look.always;
+            if (!chatOn && row < 4) chatOn = true;
             spread();
             if (!keep(folder, "settings", look.packed())) tell("These settings last only until DGG closes");
             return;
@@ -1220,24 +1229,25 @@ int main(int argc, char** argv) {
             }
             text.draw(stage, x + 36, y + tall - 54, "✕ Write     ○ Back", 24, QUIET);
         } else if (panel == SETTINGS) {
-            const char* names[4] = {"Chat is on the", "Chat width", "Text size", "Pop-ups"};
+            const char* names[5] = {"Chat is on the", "Chat width", "Text size", "Emotes move", "Pop-ups"};
+            const char* moves[] = {"For a moment", "All the time"};
             const char* sides[] = {"Right", "Left"};
             const char* widths[] = {"Narrow", "Normal", "Wide"};
             const char* sizesOf[] = {"Small", "Normal", "Large", "Very large"};
             const char* pops[] = {"Off", "On"};
-            const char* values[4] = {sides[look.left], widths[look.width], sizesOf[look.size], pops[look.popups]};
-            int tall = 158 + 4 * 76 + 36, x = (wide - 820) / 2, y = std::max(16, (high - tall) / 2);
+            const char* values[5] = {sides[look.left], widths[look.width], sizesOf[look.size], moves[look.always], pops[look.popups]};
+            int tall = 158 + 5 * 76 + 36, x = (wide - 820) / 2, y = std::max(16, (high - tall) / 2);
             stage.rounded(x, y, 820, tall, 24, BAR);
             text.draw(stage, x + 36, y + 24, "Chat settings", 34, WHITE, true);
-            for (int i = 0; i < 4; i++) {
-                bool on = i == choice % 4;
+            for (int i = 0; i < 5; i++) {
+                bool on = i == choice % 5;
                 int at = y + 88 + i * 76;
                 stage.rounded(x + 24, at, 772, 68, 14, on ? ACCENT : CARD);
                 text.draw(stage, x + 48, at + 13, names[i], 30, on ? BACK : WHITE, true);
                 std::string value = on ? std::string("◀  ") + values[i] + "  ▶" : values[i];
                 text.draw(stage, x + 772 - text.width(value, 30), at + 13, value, 30, on ? BACK : QUIET);
             }
-            text.draw(stage, x + 36, y + 88 + 4 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
+            text.draw(stage, x + 36, y + 88 + 5 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
             text.draw(stage, x + 36, y + tall - 50, "◀ ▶ Change     ○ Close", 24, QUIET);
         } else if (panel == PINNED && pinned) {
             // As big as fits, however long it is.

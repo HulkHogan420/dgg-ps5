@@ -16,8 +16,8 @@ struct EmotePicture {
     /** When each frame ends, in thousandths of a second from the start. */
     std::vector<int> ends;
     int rounds = 1, rest = 0;
-    /** The frame to show [age] ms after it appeared. [moving] turns true if there's more to come. */
-    const std::vector<uint8_t>& at(uint32_t age, bool& moving) const;
+    /** The frame to show [age] ms after it appeared. [moving] turns true if there's more to come. With [again] it never rests. */
+    const std::vector<uint8_t>& at(uint32_t age, bool& moving, bool again = false) const;
 };
 
 struct Emote {

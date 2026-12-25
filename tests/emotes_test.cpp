@@ -59,6 +59,10 @@ int main(int, char** argv) {
         bool after = false;
         p->at(4000000000u, after);
         if (after || p->frames[0].size() != size_t(e->w * e->h * 4)) check(false, n + " never rests or has the wrong size");
+        // Chosen, it goes round for good and starts over each time.
+        bool on = false;
+        const uint32_t round = p->ends.size() > 1 ? uint32_t(p->ends.back()) : 0;
+        if (round && (&p->at(round * 7000u, on, true) != &p->frames[0] || &p->at(round * 7000u + uint32_t(p->ends[0]), on, true) != &p->frames[1] || !on)) check(false, n + " doesn't repeat");
         moving += goes;
         if (x + e->w > 1890) { x = 10; y += 56; }
         // Half show their first frame, half where they rest.
