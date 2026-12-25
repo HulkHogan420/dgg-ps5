@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.4-5aaeff?style=flat-square" alt="Version 1.4">
+  <img src="https://img.shields.io/badge/version-1.5-5aaeff?style=flat-square" alt="Version 1.5">
   <img src="https://img.shields.io/badge/PS5-jailbroken-003791?style=flat-square&logo=playstation&logoColor=white" alt="For a jailbroken PS5">
   <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="Written in C++17">
 </p>
@@ -22,7 +22,7 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
 
 <table>
   <tr>
-    <td width="50%" valign="top"><img src="docs/images/streams.webp" alt="A list of streams with how many people from chat are watching each"><br><b>See what chat is watching</b><br>Browse live streams and jump to any on Kick, Twitch, YouTube or linkers.ooo.</td>
+    <td width="50%" valign="top"><img src="docs/images/streams.webp" alt="A list of streams with how many people from chat are watching each"><br><b>See what chat is watching</b><br>Browse live streams and jump to any on Kick, Twitch, YouTube, linkers.ooo or AngelThump.</td>
     <td width="50%" valign="top"><img src="docs/images/write.webp" alt="The on-screen keyboard suggesting emotes"><br><b>Write in chat</b><br>The keyboard suggests emotes and names as you type.</td>
   </tr>
   <tr>
@@ -92,4 +92,4 @@ The [full guide](docs/GUIDE.md) covers whispers, emotes, the phone page, buildin
 
 [GNU General Public License v3.0](LICENSE). See [credits and licences](THIRD_PARTY_NOTICES.md) for the work of others inside the app.
 
-<sub>A personal fan project, not made by or connected to destiny.gg, Kick, Twitch, YouTube, linkers.ooo or Sony. Homebrew for a jailbroken console, at your own risk.</sub>
+<sub>A personal fan project, not made by or connected to destiny.gg, Kick, Twitch, YouTube, linkers.ooo, AngelThump or Sony. Homebrew for a jailbroken console, at your own risk.</sub>

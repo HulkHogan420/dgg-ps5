@@ -3,6 +3,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include "json.h"
 #include "net.h"
 #include "player.h"
@@ -24,7 +25,7 @@ static std::vector<Size> sizes(const std::string& list, const std::string& base)
         if (line.compare(0, 18, "#EXT-X-STREAM-INF:") == 0) {
             int width = 0;
             size_t r = line.find("RESOLUTION=");
-            if (r == std::string::npos || std::sscanf(line.c_str() + r, "RESOLUTION=%dx%d", &width, &height) != 2) height = 1;
+            if (r == std::string::npos || std::sscanf(line.c_str() + r, "RESOLUTION=%dx%d", &width, &height) != 2 || height < 1) height = 1;
         } else if (height && !line.empty() && line[0] != '#') {
             if (line.compare(0, 8, "https://") != 0) line = base.substr(0, base.substr(0, base.find('?')).rfind('/') + 1) + line;
             found.push_back({height, line});
@@ -38,6 +39,7 @@ static std::vector<Size> sizes(const std::string& list, const std::string& base)
 std::string Channel::siteName(std::string platform) {
     if (platform == "youtube") return "YouTube";
     if (platform == "linkers") return "linkers.ooo";
+    if (platform == "angelthump") return "AngelThump";
     if (!platform.empty()) platform[0] = char(std::toupper(static_cast<unsigned char>(platform[0])));
     return platform;
 }
@@ -175,8 +177,49 @@ static About askLinkers(const std::string& channel) {
     return about;
 }
 
+/** Like Twitch, AngelThump gives a pass for each viewing. [watch] asks for one. */
+static About askAngelThump(std::string channel, bool watch) {
+    for (char& l : channel) l = char(std::tolower(static_cast<unsigned char>(l)));
+    About about;
+    std::string body;
+    long code = 0;
+    if (!httpGet("https://api.angelthump.com/v3/streams?username=" + escaped(channel), body, &code)) {
+        logLine("AngelThump answered %ld", code);
+        // It answers a name nobody has with an error, so look for the name itself.
+        if (code == 500 && httpGet("https://api.angelthump.com/v3/users?username=" + escaped(channel), body)) {
+            const Json users = Json::parse(body);
+            if (users.kind == Json::List && users.list.empty()) about.answer = About::Missing;
+        }
+        return about;
+    }
+    const Json json = Json::parse(body);
+    if (json.kind != Json::List) return about;
+    about.answer = About::Known;
+    if (json.list.empty()) return about;
+    const Json& now = json.list[0];
+    const Json& user = now["user"];
+    about.live = now["type"].str() == "live";
+    about.name = user["display_name"].str();
+    about.title = user["title"].str();
+    // The count comes as text.
+    about.viewers = std::atoi(now["viewer_count"].str("0").c_str());
+    if (about.live && user["password_protect"].yes()) {
+        about.live = false;
+        about.trouble = "This AngelThump stream needs a password, so it can't play here";
+    }
+    if (!about.live || !watch) return about;
+    // The name AngelThump's own player uses for everyone; it isn't anybody's key.
+    if (!httpPost("https://vigor.angelthump.com/" + escaped(channel) + "/token", "{\"patreon\":false}", "Identifier: SwnpX0RnA99YdRj0SPqs", body, &code)) {
+        logLine("AngelThump gave no pass: %ld", code);
+        return about;
+    }
+    const std::string pass = Json::parse(body)["token"].str();
+    if (!pass.empty()) about.video = "https://vigor.angelthump.com/hls/" + escaped(channel) + ".m3u8?token=" + escaped(pass);
+    return about;
+}
+
 static About ask(const std::string& platform, const std::string& channel, bool watch) {
-    return platform == "twitch" ? askTwitch(channel, watch) : platform == "youtube" ? askYouTube(channel) : platform == "linkers" ? askLinkers(channel) : askKick(channel);
+    return platform == "twitch" ? askTwitch(channel, watch) : platform == "youtube" ? askYouTube(channel) : platform == "linkers" ? askLinkers(channel) : platform == "angelthump" ? askAngelThump(channel, watch) : askKick(channel);
 }
 
 /** Looks for Destiny outside Kick. Changes [now], [on] and [channel] if he is live somewhere, or says where in [now.trouble]. */
@@ -455,7 +498,7 @@ void Streams::follow() {
             version++;
             if (held) player.stop();
             else {
-                logLine("Playing %s on %s at %dp", channel.c_str(), site.c_str(), best->height);
+                logLine("Playing %s on %s at %s", channel.c_str(), site.c_str(), best->height > 1 ? (std::to_string(best->height) + "p").c_str() : "its only size");
                 player.play(best->url);
             }
         }

@@ -1,4 +1,4 @@
-// DGG for PS5: Destiny's stream and others from Kick, Twitch, YouTube and linkers.ooo, with the live chat beside it.
+// DGG for PS5: Destiny's stream and others from Kick, Twitch, YouTube, linkers.ooo and AngelThump, with the live chat beside it.
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_main.h>
 #include <sys/stat.h>
@@ -505,7 +505,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.4 starting");
+    logLine("DGG 1.5 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG

@@ -1,4 +1,4 @@
-// Goes from site to site: Twitch, Kick, YouTube and linkers.ooo. Needs something live on each;
+// Goes from site to site: Twitch, Kick, YouTube, linkers.ooo and AngelThump. Needs something live on each;
 // DGG_STANDIN can stand in for linkers.ooo.
 #include <SDL2/SDL.h>
 #include <cstdio>
@@ -8,7 +8,7 @@
 static int bad;
 static void check(bool good, const char* what) { std::printf("%s  %s\n", good ? "ok " : "BAD", what); bad += !good; }
 int main(int c, char** v) {
-    if (c < 5) return std::printf("Usage: sites_test twitch-channel kick-channel youtube-video linkers-channel\n"), 2;
+    if (c < 5) return std::printf("Usage: sites_test twitch-channel kick-channel youtube-video linkers-channel [angelthump-channel]\n"), 2;
     SDL_Init(SDL_INIT_AUDIO);
     netStart("assets");
     Player player;
@@ -61,6 +61,21 @@ int main(int c, char** v) {
     check(plays("youtube"), "again after a pause");
     s.choose(linkers);
     check(plays("linkers") && view.on == "linkers" && view.viewers > 0, "linkers.ooo");
+    if (c > 5) {
+        Channel angel;
+        angel.platform = "angelthump";
+        angel.id = angel.name = "nobodyhere99x";
+        s.choose(angel);
+        for (int i = 0; i < 80 && view.status.find("no such channel") == std::string::npos; i++) { SDL_Delay(100); s.changed(known, view); }
+        check(view.status == "There is no such channel on AngelThump", "a missing AngelThump channel");
+        angel.id = angel.name = v[5];
+        s.choose(angel);
+        check(plays("angelthump") && view.on == "angelthump" && view.viewers > 0 && !view.title.empty(), "AngelThump");
+        s.pause();
+        SDL_Delay(500);
+        s.restart();
+        check(plays("angelthump"), "again after a pause");
+    }
     s.stop();
     player.shutdown();
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
