@@ -1,0 +1,75 @@
+// Opens every DGG emote, checks odd files don't break it, and draws them all on one sheet.
+#include <chrono>
+#include <cstdio>
+#include "../src/emotes.h"
+#include "../src/net.h"
+#include "../src/text.h"
+static int bad;
+static void check(bool good, const std::string& what) { std::printf("%s  %s\n", good ? "ok " : "BAD", what.c_str()); bad += !good; }
+int main(int, char** argv) {
+    netStart("assets");
+    // The reading rules.
+    auto list = Emotes::read(R"([{"prefix":"Strip","image":[{"url":"https://cdn.destiny.gg/a.png","width":400,"height":40}]},
+        {"prefix":"Far","image":[{"url":"https://example.com/a.png","width":40,"height":40}]},{"prefix":"None","image":[]},{},null,
+        {"prefix":"Zero","image":[{"url":"https://cdn.destiny.gg/a.png","width":0,"height":0}]},
+        {"prefix":"Wide","image":[{"url":"https://cdn.destiny.gg/a.png","width":9000,"height":30}]}])",
+        ".emote.Strip { width: 400px; } .emote.Strip:hover { width: 1px; } .emote.Strip { min-width: 9px; width: 40px; animation: x-anim 2s steps(10) forwards; } .emote. { } .emote.Wide {");
+    check(list.size() == 2 && list[0].name == "Strip" && list[0].width == 40 && list[0].frames == 10 && list[0].millis == 200 && list[0].rest == 9, "reads a strip of frames");
+    check(list.size() == 2 && list[1].width == 150 && list[1].frames == 1, "a very wide picture is kept narrow");
+    check(Emotes::read("{", "}").empty() && Emotes::read("[]", ".emote.A {").empty(), "broken lists give nothing");
+
+    Emotes emotes;
+    emotes.start();
+    for (int i = 0; i < 200 && !emotes.version(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    std::string names = emotes.page(), css;
+    std::vector<std::string> all;
+    size_t end = names.find("]");
+    for (size_t at = names.find("[\"") + 2; at < end;) { size_t stop = names.find('"', at); all.push_back(names.substr(at, stop - at)); at = stop + 3; }
+    check(all.size() > 300, std::to_string(all.size()) + " emotes listed");
+    std::vector<uint8_t> dots(size_t(1900 * 1500 * 4), 30);
+    Canvas sheet{dots.data(), 1900, 1500, 1900 * 4};
+    auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    size_t here = 0, moving = 0, bytes = 0, most = 0;
+    for (const auto& n : all) if (auto e = emotes.find(n)) emotes.picture(e);
+    int x = 10, y = 10;
+    std::string missing;
+    for (const auto& n : all) {
+        std::shared_ptr<const EmotePicture> p;
+        const Emote* e;
+        while ((e = emotes.find(n)) && !(p = emotes.picture(e)) && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        if (!p) { missing += " " + n; continue; }
+        here++;
+        size_t size = p->frames.size() * p->frames[0].size();
+        bytes += size;
+        most = std::max(most, size);
+        bool goes = false;
+        for (uint32_t age : {0u, 100u, 1000u, 5999u, 100000u, 4000000000u}) p->at(age, goes);
+        bool after = false;
+        p->at(4000000000u, after);
+        if (after || p->frames[0].size() != size_t(e->w * e->h * 4)) check(false, n + " never rests or has the wrong size");
+        moving += goes;
+        if (x + e->w > 1890) { x = 10; y += 56; }
+        // Half show their first frame, half where they rest.
+        bool m;
+        sheet.stamp(p->at(here % 2 ? 0 : 4000000000u, m).data(), x, y, e->w, e->h, 0, 1500);
+        x += e->w + 10;
+    }
+    std::printf("%zu shown, %zu move, %zu MB in all, biggest %zu KB; not shown:%s\n", here, moving, bytes >> 20, most >> 10, missing.c_str());
+    check(all.size() - here <= 4, "all but the 4 AVIF ones");
+    // Damaged files must only fail.
+    std::string file;
+    int tried = 0;
+    for (const auto& n : {all[0], std::string("ALARMA"), std::string("Askers")}) if (auto e = emotes.find(n)) {
+        httpGet(e->url, file);
+        for (size_t cut = 0; cut < file.size(); cut += file.size() / 12 + 1) { Emotes::open(*e, file.substr(0, cut), false); std::string odd = file; for (size_t i = cut; i < odd.size(); i += 97) odd[i] ^= char(0x5A); Emotes::open(*e, odd, false); tried += 2; }
+        Emote wrong = *e; wrong.width = 5000; wrong.frames = 100; wrong.rest = 90; Emotes::open(wrong, file, false);
+    }
+    check(tried > 60, std::to_string(tried) + " damaged files survived");
+    emotes.stop();
+    FILE* f = std::fopen(argv[1], "wb");
+    std::fprintf(f, "P6 1900 %d 255\n", y + 60);
+    for (int i = 0; i < 1900 * (y + 60); i++) std::fwrite(&dots[size_t(i) * 4], 1, 3, f);
+    std::fclose(f);
+    std::printf("%s\n", bad ? "FAILED" : "all good");
+    return bad;
+}

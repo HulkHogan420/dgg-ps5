@@ -12,6 +12,8 @@ struct Canvas {
     int w, h, pitch;
     void fill(int x, int y, int width, int height, Colour c);
     void rounded(int x, int y, int width, int height, int radius, Colour c);
+    /** Puts a partly see-through picture on top, only between [top] and [bottom]. */
+    void stamp(const uint8_t* from, int x, int y, int width, int height, int top, int bottom);
     void copy(const uint8_t* from, int fromPitch, int x, int y, int width, int height);
 };
 

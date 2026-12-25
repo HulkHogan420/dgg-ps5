@@ -9,7 +9,9 @@
 #include <cstring>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 #include "chat.h"
+#include "emotes.h"
 #include "json.h"
 #include "keyboard.h"
 #include "net.h"
@@ -50,12 +52,14 @@ static std::string grouped(int number) {
 
 // ---- The chat column ------------------------------------------------------------------------
 
-struct Piece { std::string text; Colour colour; bool bold; int x; };
+struct Piece { std::string text; Colour colour; bool bold; int x; const Emote* emote = nullptr; };
 using Line = std::vector<Piece>;
 
 class ChatColumn {
 public:
-    explicit ChatColumn(Text& text) : text(text) {}
+    ChatColumn(Text& text, Emotes& emotes) : text(text), emotes(emotes) {}
+    /** Whether an emote on screen is still playing. */
+    bool moving = false;
 
     void update(Chat::View&& fresh) {
         // While reading back, the messages stay put and new ones wait.
@@ -76,8 +80,11 @@ public:
     bool back() const { return scroll > 0; }
 
     void draw(Canvas& to, int left) {
-        const int size = 25, high = Text::line(size), pad = 22, room = to.w - left - pad * 2;
+        const int size = 25, pad = 22, room = to.w - left - pad * 2;
         to.fill(left, 0, to.w - left, to.h, BAR);
+        moving = false;
+        const Uint32 now = SDL_GetTicks();
+        if (since.size() > 700) since.clear();
         const Chat::View& latest = hasWaiting ? waiting : view;
         text.draw(to, left + pad, 24, "Chat", 30, WHITE, true);
         std::string people = latest.connected ? grouped(latest.people) + " people" : "Connecting...";
@@ -88,11 +95,11 @@ public:
             std::vector<Line> lines;
             lay(*latest.pinned, size, room - 24, lines);
             if (lines.size() > 4) lines.resize(4);
-            int tall = int(lines.size()) * high + 46;
+            int tall = height(lines) + 46;
             to.rounded(left + 12, top + 12, to.w - left - 24, tall, 12, RAISED);
             text.draw(to, left + pad + 4, top + 18, "PINNED", 17, GOLD, true);
             int y = top + 42;
-            for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h); y += high; }
+            for (const Line& line : lines) { put(to, left + pad + 4, y, line, size, 0, to.h, 1u << 30); y += height(line); }
             top += tall + 20;
         }
         if (view.messages.empty()) {
@@ -109,7 +116,7 @@ public:
             lines.clear();
             const Message& message = *view.messages[i];
             lay(message, size, message.kind == Message::Special ? room - 16 : room, lines);
-            int tall = int(lines.size()) * high;
+            int tall = height(lines);
             y -= tall;
             int x = left + pad;
             if (message.kind == Message::Special) {
@@ -117,7 +124,11 @@ public:
                 if (b > a) { to.fill(left + 12, a, to.w - left - 24, b - a, RAISED); to.fill(left + 12, a, 4, b - a, GOLD); }
                 x += 8;
             }
-            for (size_t n = 0; n < lines.size(); n++) put(to, x, y + int(n) * high, lines[n], size, top, bottom);
+            // Emotes play from when the message came, and again when it changes.
+            auto& seen = since[message.id];
+            if (seen.first != message.change) seen = {message.change, now};
+            int at = y;
+            for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - seen.second); at += height(line); }
             y -= gap;
         }
         longest = reachedTop ? std::max(0, scroll - (y + gap - top)) : scroll + 4000;
@@ -131,21 +142,45 @@ public:
     }
 
 private:
-    void put(Canvas& to, int x, int y, const Line& line, int size, int top, int bottom) {
-        for (const Piece& piece : line) text.draw(to, x + piece.x, y, piece.text, size, piece.colour, piece.bold, top, bottom);
+    static int height(const Line& line) {
+        int most = Text::line(25);
+        for (const Piece& piece : line) if (piece.emote) most = std::max(most, piece.emote->h + 4);
+        return most;
+    }
+    static int height(const std::vector<Line>& lines) {
+        int total = 0;
+        for (const Line& line : lines) total += height(line);
+        return total;
+    }
+
+    void put(Canvas& to, int x, int y, const Line& line, int size, int top, int bottom, Uint32 age) {
+        int tall = height(line);
+        for (const Piece& piece : line) {
+            if (!piece.emote) { text.draw(to, x + piece.x, y + (tall - Text::line(size)) / 2, piece.text, size, piece.colour, piece.bold, top, bottom); continue; }
+            int at = y + (tall - piece.emote->h) / 2;
+            // Only what can be seen is fetched and played.
+            if (at + piece.emote->h <= top || at >= bottom) continue;
+            if (auto picture = emotes.picture(piece.emote)) to.stamp(picture->at(age, moving).data(), x + piece.x, at, piece.emote->w, piece.emote->h, top, bottom);
+        }
     }
 
     /** Splits a message into lines that fit. */
     void lay(const Message& m, int size, int room, std::vector<Line>& lines) {
         int x = 0;
         lines.emplace_back();
-        auto add = [&](const std::string& words, Colour colour, bool bold) {
+        auto add = [&](const std::string& words, Colour colour, bool bold, bool pictures = false) {
             size_t at = 0;
             while (at < words.size()) {
                 size_t end = words.find(' ', at);
                 bool space = end != std::string::npos;
                 std::string word = words.substr(at, space ? end - at + 1 : std::string::npos);
                 at = space ? end + 1 : words.size();
+                if (const Emote* emote = pictures ? emotes.find(space ? word.substr(0, word.size() - 1) : word) : nullptr) {
+                    if (x > 0 && x + emote->w > room) { lines.emplace_back(); x = 0; }
+                    lines.back().push_back({"", colour, bold, x, emote});
+                    x += emote->w + text.width(" ", size);
+                    continue;
+                }
                 int wide = text.width(space ? word.substr(0, word.size() - 1) : word, size, bold);
                 if (x > 0 && x + wide > room) { lines.emplace_back(); x = 0; }
                 // A word longer than a whole line, such as a link.
@@ -169,24 +204,26 @@ private:
                 }
                 int full = text.width(word, size, bold);
                 Line& line = lines.back();
-                bool joined = !line.empty() && line.back().bold == bold && !std::memcmp(&line.back().colour, &colour, sizeof colour);
+                bool joined = !line.empty() && !line.back().emote && line.back().bold == bold && !std::memcmp(&line.back().colour, &colour, sizeof colour);
                 if (joined) line.back().text += word;
                 else line.push_back({word, colour, bold, x});
                 x += full;
             }
         };
-        if (m.kind == Message::Notice) add(m.text, QUIET, false);
-        else if (m.kind == Message::Special) add(m.text, WHITE, true);
+        if (m.kind == Message::Notice) add(m.text, QUIET, false, true);
+        else if (m.kind == Message::Special) add(m.text, WHITE, true, true);
         else if (m.combo > 1) {
-            add(m.text + " ", WHITE, false);
+            add(m.text + " ", WHITE, false, true);
             add("x" + std::to_string(m.combo), GOLD, true);
         } else {
             add(m.nick + (m.action ? " " : ": "), m.moderator ? GOLD : m.subscriber ? ACCENT : QUIET, true);
-            add(m.text, m.text == "<message removed>" ? QUIET : m.green ? GREEN : WHITE, false);
+            add(m.text, m.text == "<message removed>" ? QUIET : m.green ? GREEN : WHITE, false, true);
         }
     }
 
     Text& text;
+    Emotes& emotes;
+    std::unordered_map<unsigned, std::pair<unsigned, Uint32>> since;
     Chat::View view, waiting;
     bool hasWaiting = false;
     int scroll = 0, longest = 0;
@@ -254,19 +291,6 @@ static bool keep(const std::string& folder, const char* name, const std::string&
         std::remove(place.c_str());
     }
     return false;
-}
-
-/** The names of DGG's emotes and the colours of names, for the page. Empty lists if they can't be had. */
-static std::string pageAssets() {
-    std::string body, names, colours;
-    if (httpGet("https://cdn.destiny.gg/emotes/emotes.json", body))
-        for (const Json& e : Json::parse(body).list) if (!e["prefix"].str().empty()) names += (names.empty() ? "" : ",") + Json::quote(e["prefix"].str());
-    if (httpGet("https://cdn.destiny.gg/flairs/flairs.json", body)) {
-        Json flairs = Json::parse(body);
-        std::stable_sort(flairs.list.begin(), flairs.list.end(), [](const Json& a, const Json& b) { return a["priority"].num() < b["priority"].num(); });
-        for (const Json& f : flairs.list) if (f["color"].str().size() == 7) colours += (colours.empty() ? "[" : ",[") + Json::quote(f["name"].str()) + "," + Json::quote(f["color"].str()) + "]";
-    }
-    return "{\"emotes\":[" + names + "],\"colours\":[" + colours + "]}";
 }
 
 #ifndef __PROSPERO__
@@ -337,7 +361,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 0.3 starting");
+    logLine("DGG 0.4 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -403,6 +427,8 @@ int main(int argc, char** argv) {
     std::string savedKey = recall(folder, "login");
     if (!savedKey.empty()) chat.login(savedKey);
     chat.start();
+    Emotes emotes;
+    emotes.start();
     Phone phone;
     std::mutex freshLock;
     std::string freshKey;
@@ -417,24 +443,14 @@ int main(int argc, char** argv) {
         return chat.say(words) ? "" : "Not sent. DGG isn't connected to chat right now.";
     };
     phone.onChat = [&](const std::string& run, unsigned after) { return chat.since(run, after); };
-    std::mutex assetsLock;
-    std::string forPage = "{\"emotes\":[],\"colours\":[]}";
-    phone.onEmotes = [&] { std::lock_guard<std::mutex> hold(assetsLock); return forPage; };
+    phone.onEmotes = [&] { return emotes.page(); };
     phone.onSecret = [&](const std::string& secret) { if (!keep(folder, "phone", secret)) logLine("Couldn't remember the phone"); };
     phone.start(recall(folder, "phone"));
-    std::atomic<bool> closing{false};
-    std::thread assetLoader([&] {
-        while (!closing) {
-            std::string got = pageAssets();
-            if (got.find("[]") == std::string::npos) { std::lock_guard<std::mutex> hold(assetsLock); forPage = got; return; }
-            rest(30000, closing);
-        }
-    });
     STEP("streams");
     streams.start(channel ? channel : DGG_CHANNEL);
 
     STEP("loop");
-    ChatColumn column(text);
+    ChatColumn column(text, emotes);
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
     bool chatOn = true, paused = false, running = true, again = true, columnAgain = true, wasWaiting = false;
@@ -447,7 +463,8 @@ int main(int argc, char** argv) {
     std::string sentLast, notice, me;
     bool chatReady = false;
     Chat::View::Login login = Chat::View::Out;
-    Uint32 noticeUntil = 0;
+    Uint32 noticeUntil = 0, columnDrawn = 0;
+    unsigned emotesDrawn = 0;
     const Uint32 began = SDL_GetTicks();
 
     auto tell = [&](const std::string& words) { notice = words; noticeUntil = SDL_GetTicks() + 5000; again = true; };
@@ -626,6 +643,9 @@ int main(int argc, char** argv) {
             }
             column.update(std::move(freshChat)); again = columnAgain = true; }
         if (streams.changed(showVersion, show)) again = true;
+        if (emotes.version() != emotesDrawn) { emotesDrawn = emotes.version(); again = columnAgain = true; }
+        // Moving emotes: 20 times a second is plenty for them.
+        if (chatOn && column.moving && now - columnDrawn >= 50) again = columnAgain = true;
         bool waiting = player.waiting();
         if (waiting != wasWaiting) again = true;
         wasWaiting = waiting;
@@ -700,7 +720,21 @@ int main(int argc, char** argv) {
             text.draw(canvas, x, y + 132, text.fit(help, 24, room), 24, QUIET);
         }
         if (chatOn) {
-            if (columnAgain) { column.draw(columnPage, 0); columnAgain = false; }
+            if (columnAgain) {
+                columnDrawn = now;
+                columnAgain = false;
+#ifdef DIAG
+                Uint64 from = SDL_GetPerformanceCounter();
+#endif
+                column.draw(columnPage, 0);
+#ifdef DIAG
+                static double total = 0, most = 0;
+                static int count = 0;
+                double took = double(SDL_GetPerformanceCounter() - from) * 1000 / double(SDL_GetPerformanceFrequency());
+                total += took; most = std::max(most, took);
+                if (++count == 100) { logLine("chat drawn 100 times: %.2f ms each, slowest %.2f ms", total / 100, most); total = most = 0; count = 0; }
+#endif
+            }
             canvas.copy(columnDots.data(), SIDE * 4, W - SIDE, 0, SIDE, H);
         }
         if (panel == QUALITY && show.sizes.empty()) showPanel(NOTHING);
@@ -765,9 +799,8 @@ int main(int argc, char** argv) {
 #endif
     }
     logLine("Closing: %d pictures shown, %d skipped, sound level %.2f", player.shown.load(), player.dropped.load(), player.soundLevel());
-    closing = true;
     phone.stop();
-    if (assetLoader.joinable()) assetLoader.join();
+    emotes.stop();
     streams.stop();
     chat.stop();
     last = nullptr;

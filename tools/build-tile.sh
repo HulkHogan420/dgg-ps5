@@ -24,7 +24,7 @@ for f in shim memory; do "${CC[@]}" -c tile/$f.c -o $OUT/o/$f.o & jobs+=($!); do
 rm -f $OUT/o/diag.o
 if [ -n "${DIAG:-}" ]; then "${CC[@]}" -w -c $OUT/diag.c -o $OUT/o/diag.o & jobs+=($!); fi
 for j in "${jobs[@]}"; do wait "$j"; done
-LIBS=$("$SDK/bin/prospero-pkg-config" --libs --static sdl2 freetype2 libcurl libavformat libavcodec libswscale libswresample libavutil | tr ' ' '\n' | grep -vE '^-pthread$|^-lSce|^-lpthread|^-lm$' | awk '!s[$0]++')
+LIBS=$("$SDK/bin/prospero-pkg-config" --libs --static sdl2 freetype2 libcurl libwebpdemux libwebp libavformat libavcodec libswscale libswresample libavutil | tr ' ' '\n' | grep -vE '^-pthread$|^-D|^-lSce|^-lpthread|^-lm$' | awk '!s[$0]++')
 "$SDK/bin/prospero-lld" -T tile/layout.ld --gc-sections --no-dependent-libraries --wrap=pthread_create $(printf -- "--wrap=%s " malloc calloc realloc free posix_memalign aligned_alloc strdup fcntl socket) \
     --version-script tile/names.map -Map=$OUT/map.txt -e _start -o $OUT/pie.elf $OUT/o/*.o \
     --start-group $LIBS "$L"/{libc,libc++,libc++abi,libunwind,libpthread,libdl}.a --end-group \

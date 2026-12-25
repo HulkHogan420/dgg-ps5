@@ -13,11 +13,11 @@ if [ "${1:-ps5}" = laptop ]; then
     ln -sfn "$HB/include/SDL2" "$OUT/include/SDL2"
     ln -sfn "$HB/include/curl" "$OUT/include/curl"
     CXX=(g++ "${FLAGS[@]}" -g ${EXTRA:-} -I"$OUT/include" $(pkg-config --cflags freetype2 libavformat libavcodec libswscale libswresample libavutil))
-    LINK=(-l:libSDL2-2.0.so.0 -l:libcurl.so.4 $(pkg-config --libs freetype2 libavformat libavcodec libswscale libswresample libavutil) -pthread)
+    LINK=(-l:libSDL2-2.0.so.0 -l:libcurl.so.4 $(pkg-config --libs freetype2 libavformat libavcodec libswscale libswresample libavutil libwebpdemux libwebp) -pthread)
 else
     export PS5_PAYLOAD_SDK="$SDK"
     CXX=("$SDK/bin/prospero-clang++" "${FLAGS[@]}" -I"$HB/include" -I"$HB/include/freetype2")
-    LINK=(-lSDL2main $("$SDK/bin/prospero-pkg-config" --libs --static sdl2 freetype2 libcurl libavformat libavcodec libswscale libswresample libavutil))
+    LINK=(-lSDL2main $("$SDK/bin/prospero-pkg-config" --libs --static sdl2 freetype2 libcurl libwebpdemux libwebp libavformat libavcodec libswscale libswresample libavutil))
 fi
 jobs=()
 for f in src/*.cpp; do "${CXX[@]}" -c "$f" -o "$OUT/$(basename "$f" .cpp).o" & jobs+=($!); done

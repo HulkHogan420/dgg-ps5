@@ -30,6 +30,19 @@ void Canvas::rounded(int x, int y, int width, int height, int radius, Colour c) 
     }
 }
 
+void Canvas::stamp(const uint8_t* from, int x, int y, int width, int height, int top, int bottom) {
+    top = std::max(top, 0);
+    bottom = std::min(bottom, h);
+    for (int row = std::max(0, top - y); row < height && y + row < bottom; row++) {
+        const uint8_t* s = from + row * width * 4;
+        uint8_t* d = dots + (y + row) * pitch + x * 4;
+        for (int col = 0; col < width; col++, s += 4, d += 4) {
+            if (x + col < 0 || x + col >= w || !s[3]) continue;
+            for (int k = 0; k < 3; k++) d[k] = uint8_t(std::min(255, s[k] + d[k] * (255 - s[3]) / 255));
+        }
+    }
+}
+
 void Canvas::copy(const uint8_t* from, int fromPitch, int x, int y, int width, int height) {
     if (x < 0 || y < 0) return;
     width = std::min(width, w - x);
