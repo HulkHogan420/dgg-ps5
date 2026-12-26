@@ -193,8 +193,8 @@ private:
     Uint32 crowdAt = 0;
     Present person;
     int crowdRows = 10;
-    // A small card in the corner.
-    struct { std::string title; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
+    // A small card in the corner. [from] is who whispered, if that's what it is about.
+    struct { std::string title, from; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
     /** Whether the title and the question to close were on screen last time. */
     bool hadInfo = false, hadAsking = false;
     Uint32 began = 0;

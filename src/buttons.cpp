@@ -41,6 +41,8 @@ void App::showPanel(Panel next) {
     if ((next == WRITING || next == PICKING) && !chatOn) { chatOn = true; spread(); }
     if (next == MENTIONS) mentionsRead = mentionsKnown;
     if (next == TALK) chat.read(talkWith);
+    // The card in the corner has done its work once that whisper is on screen.
+    if (!popup.from.empty() && (next == TALKS || (next == TALK && popup.from == talkWith))) { popup.until = 0; popup.from.clear(); }
     if (next == STREAMS) channels = streams.list();
     again = true;
 }

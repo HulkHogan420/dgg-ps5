@@ -65,6 +65,24 @@ int main() {
         check(Chat::mentions("hey @4UM, look", "4um") && Chat::mentions("4um", "4um") && Chat::mentions("x4um 4um's", "4um"), "finds your name");
         check(!Chat::mentions("14um 4umic 4um_", "4um") && !Chat::mentions("anything", "") && !Chat::mentions("", "4um"), "longer names aren't yours");
     }
+    {
+        Chat c; Chat::View w; unsigned k = 0;
+        c.isEmote = [](const std::string& word) { return word == "OMEGALUL"; };
+        auto look = [&] { k = 0; c.changed(k, w); return w.messages; };
+        int when = 0;
+        auto mute = [&](const char* who, int seconds) { c.line(std::string(R"(MUTE {"nick":"Bot","data":")") + who + R"(","duration":)" + std::to_string(seconds) + R"(,"timestamp":)" + std::to_string(++when) + "}"); return look().back()->text; };
+        for (const char* who : {"a", "b", "c"}) c.line(std::string(R"(MSG {"nick":")") + who + R"(","data":"OMEGALUL","timestamp":)" + std::to_string(++when) + "}");
+        mute("c", 600);
+        check(w.messages[0]->text == "OMEGALUL" && w.messages[0]->combo == 3, "muting one person leaves an emote by several alone");
+        c.line(R"(MSG {"nick":"d","data":"OMEGALUL","timestamp":50})"); mute("d", 601);
+        check(w.messages[2]->text == "<message removed>", "but their own emote is removed");
+        check(mute("x", 3600) == "x was muted for 1 hour by Bot." && mute("x", 7200) == "x was muted for 2 hours by Bot." && mute("x", 86400) == "x was muted for 1 day by Bot." && mute("x", 60) == "x was muted for 1 minute by Bot." && mute("x", 1) == "x was muted for 1 second by Bot.", "one hour, but two hours");
+        auto gift = [&](int many) { c.line(R"(MASSGIFT {"user":{"nick":"G"},"quantity":)" + std::to_string(many) + R"(,"timestamp":)" + std::to_string(100 + many) + "}"); return look().back()->text; };
+        check(gift(1) == "G gifted 1 sub to the community" && gift(5) == "G gifted 5 subs to the community", "one sub, but five subs");
+        c.line(R"(ME {"nick":"tester"})"); c.line(R"(MSG {"nick":"a","data":"hi tester","timestamp":200})");
+        look(); check(w.mentioned == 1 && w.mentions.size() == 1, "a message with our name is counted");
+        c.login(""); look(); check(w.mentioned == 0 && w.mentions.empty(), "and the count goes with the login");
+    }
     std::printf(bad ? "%d FAILED\n" : "all passed\n", bad);
     return bad;
 }

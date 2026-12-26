@@ -165,18 +165,21 @@ void App::readChat(Uint32 now) {
         }
     }
     mentions = freshChat.mentions;
+    // Someone else logged in, or nobody is, so the count began again.
+    if (freshChat.mentioned < mentionsKnown) mentionsKnown = mentionsRead = 0;
     if (freshChat.mentioned != mentionsKnown) {
         const int newer = int(freshChat.mentioned - mentionsKnown);
         mentionsKnown = freshChat.mentioned;
         if (panel == MENTIONS) { mentionsRead = mentionsKnown; if (choice) choice = std::min(choice + newer, int(mentions.size()) - 1); }
         // With chat on screen it is highlighted there already.
-        if (look.popups && !chatOn && !mentions.empty()) { popup.title = "Your name in chat"; popup.message = mentions.back(); popup.until = now + 8000; }
+        if (look.popups && !chatOn && !mentions.empty()) { popup.title = "Your name in chat"; popup.from.clear(); popup.message = mentions.back(); popup.until = now + 8000; }
     }
     if (freshChat.poll && !freshChat.poll->ended && (!poll || poll->question != freshChat.poll->question || poll->ended) && look.popups && !chatOn) {
         auto about = std::make_shared<Message>();
         about->kind = Message::Notice;
         about->text = freshChat.poll->question;
         popup.title = "New poll   L1  Vote";
+        popup.from.clear();
         popup.message = about;
         popup.until = now + 10000;
     }
@@ -220,6 +223,7 @@ void App::readTalks(Uint32 now) {
     if (waitingNow > whispersKnown && !talks.empty() && panel != TALKS && !(panel == TALK && talks[0].nick == talkWith) && look.popups) {
         // Others in the room can see the TV, so only the name is shown.
         popup.title = "Whisper from " + talks[0].nick;
+        popup.from = talks[0].nick;
         popup.message = nullptr;
         popup.until = now + 8000;
     }

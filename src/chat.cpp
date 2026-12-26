@@ -20,11 +20,12 @@ static bool contains(const Json& list, const char* word) {
 }
 
 static std::string span(double seconds) {
-    long s = long(seconds);
-    if (s < 60) return std::to_string(s) + " seconds";
-    if (s < 3600) return std::to_string((s + 30) / 60) + " minutes";
-    if (s < 86400) return std::to_string((s + 1800) / 3600) + " hours";
-    return std::to_string((s + 43200) / 86400) + " days";
+    const long s = long(seconds);
+    auto many = [](long n, const char* one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); };
+    if (s < 60) return many(s, "second");
+    if (s < 3600) return many((s + 30) / 60, "minute");
+    if (s < 86400) return many((s + 1800) / 3600, "hour");
+    return many((s + 43200) / 86400, "day");
 }
 
 void Chat::start() {
@@ -89,6 +90,7 @@ void Chat::login(const std::string& fresh) {
     // The next person here must not see any of this.
     self.clear();
     named.clear();
+    mentioned = 0;
     conversations.clear();
     failedTo.clear();
     failedText.clear();
@@ -495,7 +497,8 @@ void Chat::add(Message message) {
 
 void Chat::hide(const std::string& nick) {
     for (auto& old : messages) {
-        if (old->kind != Message::Said || lower(old->nick) != lower(nick)) continue;
+        // An emote with a count is by several people, so it isn't only theirs.
+        if (old->kind != Message::Said || old->combo > 1 || lower(old->nick) != lower(nick)) continue;
         Message gone = *old;
         gone.text = "<message removed>";
         // Without its key it can't get a spotlight again either.
@@ -532,6 +535,7 @@ void Chat::event(const std::string& name, const std::string& data) {
         if (!me.empty() && self != me) {
             self = me;
             named.clear();
+            mentioned = 0;
             // Older messages came before we knew our name.
             for (const auto& m : messages) mention(m, false);
         }
@@ -697,6 +701,7 @@ void Chat::event(const std::string& name, const std::string& data) {
     } else if (name == "GIFTSUB") {
         if (!json["fromMassGift"].yes()) notice(from + " gifted " + json["recipient"]["nick"].str("someone") + " a subscription" + words, Message::Special);
     } else if (name == "MASSGIFT") {
-        notice(from + " gifted " + std::to_string(int(json["quantity"].num())) + " subs to the community" + words, Message::Special);
+        const int many = int(json["quantity"].num());
+        notice(from + " gifted " + std::to_string(many) + (many == 1 ? " sub" : " subs") + " to the community" + words, Message::Special);
     }
 }
