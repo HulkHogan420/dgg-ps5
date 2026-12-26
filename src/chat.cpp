@@ -498,7 +498,9 @@ void Chat::hide(const std::string& nick) {
         if (old->kind != Message::Said || lower(old->nick) != lower(nick)) continue;
         Message gone = *old;
         gone.text = "<message removed>";
+        // Without its key it can't get a spotlight again either.
         gone.spotlight.clear();
+        gone.key.clear();
         gone.green = gone.action = false;
         gone.combo = 1;
         gone.change = ++lastChange;

@@ -45,5 +45,14 @@ int main() {
     for (const char* odd : {"SPOTLIGHT null", "SPOTLIGHT []", "SPOTLIGHTS {}", "SPOTLIGHTS [1,null]", "XPOST {}", "USERSDELTA null", "USERSDELTA {\"users\":[null,{}]}", "UPDATEUSER 3", "JOIN {\"nick\":5}", "NAMES {}"}) chat.line(odd);
     check(see().people == 0, "odd lines do no harm");
     std::printf(bad ? "%d FAILED\n" : "all good\n", bad);
+    {
+        Chat other; Chat::View o; unsigned m = 0;
+        auto first = [&] { m = 0; other.changed(m, o); return o.messages[0]; };
+        other.line(R"(MSG {"id":7,"nick":"Bobby","data":"hello","timestamp":1700000000001})");
+        const std::string lit = "SPOTLIGHT {\"key\":\"" + first()->key + "\",\"spotlightedBy\":\"amy\"}";
+        other.line(lit); const bool before = first()->spotlight == "amy";
+        other.line(R"(MUTE {"nick":"Mod","data":"Bobby"})"); other.line(R"(SPOTLIGHT {"key":"x","spotlightedBy":"amy"})"); other.line(lit);
+        check(before && first()->text == "<message removed>" && first()->spotlight.empty(), "a removed message never gets its spotlight back");
+    }
     return bad != 0;
 }
