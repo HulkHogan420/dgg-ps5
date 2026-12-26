@@ -585,8 +585,8 @@ std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote, bool sti
         entry.state = Asked;
         entry.still = still;
         if (still) entry.emote = *emote;
-        // Chat doesn't wait for the list of emotes.
-        if (still) asked.push_back(&entry); else asked.push_front(&entry);
+        // The newest first: pages of the emote list that were skipped can wait.
+        asked.push_front(&entry);
         turned.notify_one();
     }
     return entry.picture;
