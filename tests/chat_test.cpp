@@ -43,7 +43,7 @@ int main() {
         c.line(R"(MSG {"nick":"BobCat","data":"hi","timestamp":1})"); c.line(R"(MSG {"nick":"Ann","data":"bye","timestamp":2})");
         check(c.names("bo", 4) == Names{"BobCat", "Bob"} && c.names("", 9) == Names{"BobCat", "Bob", "Cy"}, "whoever spoke last comes first");
         c.line(R"(ME {"nick":"Bob"})");
-        check(c.names("bo", 4) == Names{"BobCat"} && c.everyone() == R"(["Bob","BobCat","Cy"])", "you aren't offered yourself");
+        check(c.names("bo", 4) == Names{"BobCat"}, "you aren't offered yourself");
         check(Chat::mentions("hey @4UM, look", "4um") && Chat::mentions("4um", "4um") && Chat::mentions("x4um 4um's", "4um"), "finds your name");
         check(!Chat::mentions("14um 4umic 4um_", "4um") && !Chat::mentions("anything", "") && !Chat::mentions("", "4um"), "longer names aren't yours");
     }

@@ -460,18 +460,16 @@ void Emotes::stop() {
 }
 
 bool Emotes::load() {
-    std::string json, css, names;
+    std::string json, css;
     if (!httpGet("https://cdn.destiny.gg/emotes/emotes.json", json) || !httpGet("https://cdn.destiny.gg/emotes/emotes.css", css)) return false;
     std::vector<Emote> list = read(json, css);
     if (list.empty()) return false;
     std::lock_guard<std::mutex> hold(lock);
     order.clear();
     for (const Emote& e : list) {
-        names += (names.empty() ? "" : ",") + Json::quote(e.name);
         all[e.name].emote = e;
         order.push_back(e.name);
     }
-    forPage = "{\"emotes\":[" + names + "]}";
     logLine("%d emotes", int(order.size()));
     news++;
     return true;
@@ -590,9 +588,4 @@ std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote, bool sti
         turned.notify_one();
     }
     return entry.picture;
-}
-
-std::string Emotes::page() {
-    std::lock_guard<std::mutex> hold(lock);
-    return forPage;
 }

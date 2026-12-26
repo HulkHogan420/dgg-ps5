@@ -29,10 +29,9 @@ int main(int, char** argv) {
     Emotes emotes;
     emotes.start();
     for (int i = 0; i < 200 && !emotes.version(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    std::string names = emotes.page(), css;
+    std::string css;
     std::vector<std::string> all;
-    size_t end = names.find("]");
-    for (size_t at = names.find("[\"") + 2; at < end;) { size_t stop = names.find('"', at); all.push_back(names.substr(at, stop - at)); at = stop + 3; }
+    for (const Emote* e : emotes.with("")) all.push_back(e->name);
     check(all.size() > 300, std::to_string(all.size()) + " emotes listed");
     auto om = emotes.startingWith("om", 4);
     check(!om.empty() && om[0] == "OMEGALUL" && std::find(om.begin(), om.end(), "omgBruh") != om.end(), "emote suggestions ignore case and follow site order");

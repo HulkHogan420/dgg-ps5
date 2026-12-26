@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <chrono>
 #include <map>
-#include <random>
 #include "json.h"
 #include "net.h"
 
@@ -163,8 +162,6 @@ std::string Chat::ignore(const std::string& nick, bool on) {
     ignoredVersion++;
     talkVersion++;
     version++;
-    // The page on the phone starts over, as its older messages change too.
-    run.clear();
     return "";
 }
 
@@ -336,29 +333,6 @@ void Chat::mention(const std::shared_ptr<const Message>& message, bool fresh) {
     if (fresh) mentioned++;
 }
 
-std::string Chat::since(const std::string& known, unsigned after) {
-    std::lock_guard<std::mutex> hold(lock);
-    if (run.empty()) run = std::to_string(std::random_device{}());
-    if (known != run) after = 0;
-    auto yes = [](bool b) { return b ? "true" : "false"; };
-    std::string out = "{\"run\":\"" + run + "\",\"rev\":" + std::to_string(lastChange) + ",\"connected\":" + yes(connected) + ",\"people\":" + std::to_string(people.size()) +
-        ",\"me\":" + Json::quote(me) + ",\"login\":" + std::to_string(int(state)) + ",\"trouble\":" + Json::quote(trouble) + ",\"said\":" + Json::quote(said) + ",\"pinned\":";
-    out += pinned ? "{\"n\":" + Json::quote(pinned->nick) + ",\"t\":" + Json::quote(pinned->text) + "}" : "null";
-    out += ",\"messages\":[";
-    bool first = true;
-    for (const auto& m : messages) {
-        if (m->change <= after || skips(*m)) continue;
-        char when[32];
-        std::snprintf(when, sizeof when, "%.0f", m->when);
-        out += std::string(first ? "" : ",") + "{\"id\":" + std::to_string(m->id) + ",\"k\":" + std::to_string(int(m->kind)) + ",\"n\":" + Json::quote(m->nick) + ",\"t\":" + Json::quote(m->text) +
-            ",\"a\":" + yes(m->action) + ",\"g\":" + yes(m->green) + ",\"s\":" + yes(m->subscriber) + ",\"m\":" + yes(m->moderator) + ",\"c\":" + std::to_string(m->combo) + ",\"w\":" + when + ",\"f\":[";
-        for (size_t i = 0; i < m->features.size(); i++) out += (i ? "," : "") + Json::quote(m->features[i]);
-        out += "]}";
-        first = false;
-    }
-    return out + "]}";
-}
-
 std::vector<std::string> Chat::names(const std::string& start, size_t most) {
     std::lock_guard<std::mutex> hold(lock);
     std::vector<std::string> found;
@@ -372,13 +346,6 @@ std::vector<std::string> Chat::names(const std::string& start, size_t most) {
     for (size_t i = messages.size(); i-- > 0 && found.size() < most;) if (messages[i]->kind == Message::Said) take(lower(messages[i]->nick));
     for (auto at = people.lower_bound(wanted); at != people.end() && found.size() < most && !at->first.compare(0, wanted.size(), wanted); ++at) take(at->first);
     return found;
-}
-
-std::string Chat::everyone() {
-    std::lock_guard<std::mutex> hold(lock);
-    std::string out = "[";
-    for (const auto& person : people) if (!ignored.count(person.first)) out += (out.size() > 1 ? "," : "") + Json::quote(person.second);
-    return out + "]";
 }
 
 bool Chat::mentions(const std::string& text, const std::string& nick) {

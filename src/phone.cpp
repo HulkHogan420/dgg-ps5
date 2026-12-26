@@ -51,30 +51,17 @@ Phone::View Phone::view() {
     return show;
 }
 
-void Phone::start(const std::string& kept) {
-    {
-        std::lock_guard<std::mutex> hold(lock);
-        secret = kept;
-    }
-    if (!kept.empty()) listen();
-}
-
 void Phone::panel(bool open) {
-    if (open) listen();
+    // Closing needn't wait for the thread, but opening again must.
+    if (!open) stopping = true;
+    else { stop(); listen(); }
     std::lock_guard<std::mutex> hold(lock);
     show = View();
+    secret.clear();
     if (!open) return;
     renew();
     std::string address = ownAddress();
     if (thread.joinable() && !address.empty()) show.address = address + ":" + std::to_string(PORT);
-}
-
-void Phone::forget() {
-    {
-        std::lock_guard<std::mutex> hold(lock);
-        secret.clear();
-    }
-    if (onSecret) onSecret("");
 }
 
 int Phone::openDoor() {
@@ -212,15 +199,14 @@ std::string Phone::answer(const std::string& request) {
     size_t end = request.find("\r\n\r\n"), space = request.find(' ');
     if (end == std::string::npos || space == std::string::npos) return "";
     std::string head = request.substr(0, end), form = request.substr(end + 4), method = head.substr(0, space);
-    std::string path = head.substr(space + 1, head.find_first_of(" \r", space + 1) - space - 1), query;
+    std::string path = head.substr(space + 1, head.find_first_of(" \r", space + 1) - space - 1);
     size_t mark = path.find('?');
-    if (mark != std::string::npos) { query = path.substr(mark + 1); path.erase(mark); }
+    if (mark != std::string::npos) path.erase(mark);
 
     auto reply = [](const char* status, const char* kind, const std::string& body, const std::string& extra = "") {
         return std::string("HTTP/1.1 ") + status + "\r\nContent-Type: " + kind + "; charset=utf-8\r\nContent-Length: " + std::to_string(body.size()) +
             "\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Frame-Options: DENY\r\nX-Content-Type-Options: nosniff\r\n"
-            "Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' https://cdn.destiny.gg; "
-            "img-src https://cdn.destiny.gg; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n" + extra + "\r\n" + body;
+            "Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n" + extra + "\r\n" + body;
     };
     const char* plain = "text/plain";
     if (method == "GET") {
@@ -232,9 +218,9 @@ std::string Phone::answer(const std::string& request) {
     bool ours = head.find("\r\nX-DGG: 1") != std::string::npos || head.find("\r\nx-dgg: 1") != std::string::npos;
     if (method == "POST" && !ours) return reply("403 Forbidden", plain, "Not here");
     if (method == "POST" && path == "/pair") {
-        std::string given = field(form, "code"), fresh;
-        std::unique_lock<std::mutex> hold(lock);
-        if (show.code.empty()) return reply("403 Forbidden", plain, "First open the code on the TV: press R1.");
+        std::string given = field(form, "code");
+        std::lock_guard<std::mutex> hold(lock);
+        if (show.code.empty()) return reply("403 Forbidden", plain, "First open the login screen on the TV.");
         if (given != show.code) {
             // Nobody gets to try them all.
             if (++wrong < 5) return reply("403 Forbidden", plain, "That's not the code on the TV.");
@@ -245,27 +231,21 @@ std::string Phone::answer(const std::string& request) {
         show.joined = true;
         if (secret.empty()) {
             std::random_device dice;
-            for (int i = 0; i < 32; i++) fresh += "0123456789abcdef"[dice() % 16];
-            secret = fresh;
+            for (int i = 0; i < 32; i++) secret += "0123456789abcdef"[dice() % 16];
         }
-        std::string cookie = "Set-Cookie: dgg_tv=" + secret + "; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000\r\n";
-        hold.unlock();
-        if (!fresh.empty() && onSecret) onSecret(fresh);
+        std::string cookie = "Set-Cookie: dgg_tv=" + secret + "; HttpOnly; SameSite=Strict; Path=/\r\n";
         return reply("200 OK", plain, "ok", cookie);
     }
     {
         std::lock_guard<std::mutex> hold(lock);
         if (!known(head)) return reply("401 Unauthorized", plain, "Type the code from the TV first.");
     }
-    if (method == "GET" && path == "/chat" && onChat) return reply("200 OK", "application/json", onChat(field(query, "run"), unsigned(std::strtoul(field(query, "after").c_str(), nullptr, 10))));
-    if (method == "GET" && path == "/emotes" && onEmotes) return reply("200 OK", "application/json", onEmotes());
-    if (method == "GET" && path == "/people" && onPeople) return reply("200 OK", "application/json", onPeople());
-    if (method == "POST" && (path == "/say" || path == "/key")) {
-        std::string text = field(form, path == "/say" ? "text" : "key");
-        while (!text.empty() && std::strchr(" \t\r\n", text.back())) text.pop_back();
-        text.erase(0, std::min(text.find_first_not_of(" \t\r\n"), text.size()));
-        auto& act = path == "/say" ? onSay : onKey;
-        std::string trouble = text.empty() || !act ? "There's nothing written." : act(text);
+    if (method == "GET" && path == "/state" && onState) return reply("200 OK", plain, onState());
+    if (method == "POST" && path == "/key") {
+        std::string key = field(form, "key");
+        while (!key.empty() && std::strchr(" \t\r\n", key.back())) key.pop_back();
+        key.erase(0, std::min(key.find_first_not_of(" \t\r\n"), key.size()));
+        std::string trouble = key.empty() || !onKey ? "There's nothing written." : onKey(key);
         return trouble.empty() ? reply("200 OK", plain, "ok") : reply("409 Conflict", plain, trouble);
     }
     return reply("404 Not Found", plain, "Not here");

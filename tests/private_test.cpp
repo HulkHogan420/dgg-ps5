@@ -41,7 +41,7 @@ int main() {
     c.line(R"(PRIVMSG {"nick":"Zed","data":"psst 4um","messageid":"5","timestamp":99})"); c.line(R"(PRIVMSG {"nick":"zed","data":"again","messageid":"6","timestamp":100})");
     see(); check(talks[0].nick == "Zed" && talks[0].lines.size() == 2 && talks[0].unread == 2, "whispers are kept by person");
     bool shown = false; for (const auto& m : v.messages) shown |= m->text.find("psst") != std::string::npos;
-    check(!shown && c.since("", 0).find("psst") == std::string::npos && c.since("", 0).find("the secret") == std::string::npos && v.mentions.size() == 1, "whispers never show up in chat or the mentions");
+    check(!shown && v.mentions.size() == 1, "whispers never show up in chat or the mentions");
     c.read("ZED"); see(); check(talks[0].unread == 0, "read");
 
     // Mentions.
@@ -62,16 +62,14 @@ int main() {
         c.line(R"(NAMES {"users":[{"nick":"4um"},{"nick":"Bob"},{"nick":"Al"}]})"); c.line(R"(ME {"nick":"4um"})");
         c.line(R"(MSG {"nick":"Bob","data":"old words 4um","timestamp":1})"); c.line(R"(PRIVMSG {"nick":"Bob","data":"old whisper","timestamp":2})");
         c.line(R"(MSG {"nick":"Al","data":"LUL","timestamp":3})"); c.line(R"(MSG {"nick":"Bob","data":"LUL","timestamp":4})");
-        c.since("", 0); std::string page = c.since("", 0), run = page.substr(8, page.find('"', 8) - 8); see();
         check(has("old words") && v.mentions.size() == 1 && talks.size() == 1, "before ignoring all is there");
         check(c.write("/ignore @bOB") == "" && c.take().empty() && has("You're ignoring bOB"), "/ignore isn't sent to chat, but says what it did");
         check(!has("old words") && v.mentions.empty() && talks.empty() && has("LUL"), "their messages, mentions and whispers go, but not a line shared with others");
-        check(c.since(run, 9999).find("LUL") != std::string::npos && c.since("", 0).find("old words") == std::string::npos, "the phone page starts over without them");
         unsigned before = v.mentioned; int people = v.people;
         c.line(R"(MSG {"nick":"BOB","data":"new words 4um","timestamp":5})"); c.line(R"(MSG {"nick":"Bob","data":"LUL","timestamp":6})"); c.line(R"(PRIVMSG {"nick":"Bob","data":"new whisper","timestamp":7})");
         c.line(R"(DONATION {"user":{"nick":"Bob"},"amount":500,"data":"paid words","timestamp":8})"); c.line(R"(MSG {"nick":"Al","data":"hi there","timestamp":9})");
         check(!has("new words") && !has("paid words") && has("hi there") && v.mentioned == before && talks.empty() && v.people == people, "nothing new from them, and no alerts");
-        check(c.names("bo", 4).empty() && c.everyone().find("Bob") == std::string::npos && c.whisper("Bob", "x") != "" && c.take().empty(), "they aren't offered, or whispered to by mistake");
+        check(c.names("bo", 4).empty() && c.whisper("Bob", "x") != "" && c.take().empty(), "they aren't offered, or whispered to by mistake");
         check(c.ignoring(g, names) && names == Out{"bOB"} && !c.ignoring(g, names), "the list is given once");
         check(c.ignore("bob", true) != "" && c.ignore("4UM", true) != "" && c.ignore("a b", true) != "", "not twice, not yourself, not nonsense");
         check(c.write("/unignore bob") == "" && has("old words") && !has("new words") && talks.size() == 1 && c.ignoring(g, names) && names.empty(), "undone, older messages are back");

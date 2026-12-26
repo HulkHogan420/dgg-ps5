@@ -406,7 +406,7 @@ static bool there(const std::string& path) {
 
 // ---- What is remembered ---------------------------------------------------------------------
 
-/** Where the login key and the secret of let-in devices are kept: two files, "login" and "phone". */
+/** Where a small file of ours is kept, such as "login" with the login key. */
 static std::vector<std::string> places(const std::string& folder, const char* name) {
 #ifdef TILE
     return {std::string("/download0/") + name, folder + "/" + name};
@@ -563,7 +563,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.6 starting");
+    logLine("DGG 1.7 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -644,21 +644,21 @@ int main(int argc, char** argv) {
     Phone phone;
     std::mutex freshLock;
     std::string freshKey;
+    std::atomic<int> loginNow{Chat::View::Out};
     phone.onKey = [&](const std::string& key) -> std::string {
         if (!Chat::plausible(key)) return "That doesn't look like a login key. Copy the whole key and nothing else.";
         std::lock_guard<std::mutex> hold(freshLock);
         freshKey = key;
         chat.login(key);
+        loginNow = Chat::View::Checking;
         return "";
     };
-    phone.onSay = [&](const std::string& words) -> std::string {
-        return chat.write(words);
+    phone.onState = [&]() -> std::string {
+        const int now = loginNow;
+        return now == Chat::View::In ? "in" : now == Chat::View::Checking ? "checking" : now == Chat::View::Refused ? "refused" : "out";
     };
-    phone.onChat = [&](const std::string& run, unsigned after) { return chat.since(run, after); };
-    phone.onPeople = [&] { return chat.everyone(); };
-    phone.onEmotes = [&] { return emotes.page(); };
-    phone.onSecret = [&](const std::string& secret) { if (!keep(folder, "phone", secret)) logLine("Couldn't remember the phone"); };
-    phone.start(recall(folder, "phone"));
+    // Version 1.6 and before kept a secret for devices that could chat.
+    keep(folder, "phone", "");
     STEP("streams");
     streams.start(channel ? channel : DGG_CHANNEL);
 
@@ -693,6 +693,7 @@ int main(int argc, char** argv) {
     std::shared_ptr<const Poll> poll;
     std::shared_ptr<const Message> pinned;
     long long pollSecond = -1;
+    Uint32 loginSeen = 0;
     // Ignoring takes two presses.
     std::vector<std::string> ignored;
     std::string sureOf;
@@ -766,7 +767,7 @@ int main(int argc, char** argv) {
         if (!ignored.empty()) all.push_back({IGNORED, "Ignored people   " + std::to_string(ignored.size())});
         all.push_back({SETTINGS, "Chat settings"});
         all.push_back({QUALITY, "Picture quality"});
-        all.push_back({PHONE, login == Chat::View::In ? "Chat on my phone or laptop" : "Log in"});
+        if (login != Chat::View::In) all.push_back({PHONE, "Log in"});
         return all;
     };
     auto openQuality = [&] {
@@ -981,7 +982,6 @@ int main(int argc, char** argv) {
                             columnAgain = true;
                             showPanel(NOTHING);
                             break;
-                        case Keyboard::UsePhone: showPanel(PHONE); break;
                         case Keyboard::Emotes: openEmotes(true); break;
                         case Keyboard::LogOut:
                             if (!keyboard.sure) { keyboard.sure = true; break; }
@@ -994,7 +994,6 @@ int main(int argc, char** argv) {
                             talkWith.clear();
                             popup.until = 0;
                             keep(folder, "login", "");
-                            phone.forget();
                             chat.login("");
                             showPanel(NOTHING);
                             tell("Logged out");
@@ -1130,12 +1129,15 @@ int main(int argc, char** argv) {
             if (panel == PINNED && !pinned) showPanel(NOTHING);
             me = freshChat.me;
             chatReady = freshChat.connected;
+            loginNow = freshChat.login;
             if (freshChat.login != login) {
                 login = freshChat.login;
                 std::string key;
                 if (login == Chat::View::In || login == Chat::View::Refused) { std::lock_guard<std::mutex> hold(freshLock); key.swap(freshKey); }
                 if (login == Chat::View::In) {
                     logLine("Logged in to chat");
+                    // Long enough for the phone to hear of it too.
+                    if (panel == PHONE) loginSeen = now + 4000;
                     bool kept = key.empty() || keep(folder, "login", key);
                     tell("Logged in as " + me + (kept ? "" : ", but only until DGG closes: the key couldn't be saved"));
                 } else if (login == Chat::View::Refused) {
@@ -1178,6 +1180,10 @@ int main(int argc, char** argv) {
             again = true;
         }
         if (panel == EMOTES && listMoving && now - gridDrawn >= 50) again = true;
+        if (loginSeen && now >= loginSeen) {
+            loginSeen = 0;
+            if (panel == PHONE && login == Chat::View::In) showPanel(NOTHING);
+        }
         if (popup.until && now >= popup.until) { popup.until = 0; popup.message = nullptr; again = true; }
         if (streams.listVersion() != listDrawn) {
             listDrawn = streams.listVersion();
@@ -1192,7 +1198,11 @@ int main(int argc, char** argv) {
         }
         if (thumbs.version() != thumbsDrawn) { thumbsDrawn = thumbs.version(); if (panel == STREAMS) again = true; }
         if (poll && !poll->ended && Chat::clockNow() / 1000 != pollSecond) { pollSecond = Chat::clockNow() / 1000; again = columnAgain = true; }
-        if (streams.changed(showVersion, show)) again = true;
+        if (const bool was = show.live; streams.changed(showVersion, show)) {
+            again = true;
+            // It may have taken a while to load, so the title starts its time now.
+            if (show.live && !was) infoUntil = std::max(infoUntil, now + 8000);
+        }
         if (emotes.version() != emotesDrawn) { emotesDrawn = emotes.version(); again = columnAgain = true; }
         if (panel == WRITING) {
             if (keyboard.words != offeredFor || emotes.version() != offeredEmotes) {
@@ -1246,10 +1256,9 @@ int main(int argc, char** argv) {
         if (!again) { SDL_Delay(4); continue; }
         again = false;
 
-        const int side = look.side(), wide = chatOn ? W - side : W, high = chatOn ? wide * 9 / 16 : H;
+        const int side = look.side(), wide = chatOn ? W - side : W, high = H;
         // Everything but chat is drawn on this part of the screen.
         Canvas stage{canvas.dots + (chatOn && look.left ? side * 4 : 0), wide, H, canvas.pitch};
-        if (chatOn) stage.fill(0, high, wide, H - high, BACK);
         if (picture && !paused) {
             int w = picture->w, h = picture->h, x = std::max(0, (wide - w) / 2), y = std::max(0, (high - h) / 2);
             if (w < wide || h < high) stage.fill(0, 0, wide, high, Colour{0, 0, 0});
@@ -1271,10 +1280,10 @@ int main(int argc, char** argv) {
             }
         }
 
-        // The name, title and buttons: always under the video, or over it for a moment.
-        if (chatOn || info) {
-            int x = 48, y = chatOn ? high + 34 : H - 224, room = wide - 96;
-            if (!chatOn) stage.fill(0, H - 250, W, 250, Colour{BACK.r, BACK.g, BACK.b, 215});
+        // The name, title and buttons: for a moment, or for as long as there is no video to see.
+        if (info || paused || !show.live) {
+            int x = 48, y = H - 204, room = wide - 96;
+            stage.fill(0, H - 226, wide, 226, Colour{BACK.r, BACK.g, BACK.b, 215});
             int right = x;
             if (show.live) {
                 stage.rounded(x, y + 6, 84, 40, 10, LIVE);
@@ -1289,8 +1298,10 @@ int main(int argc, char** argv) {
             text.draw(stage, x, y + 62, text.fit(show.title, 30, room), 30, WHITE);
             int news = int(mentionsKnown - mentionsRead) + unread();
             std::string help = std::string(paused ? "✕ Play" : "✕ Pause") + "     L1 Menu" + (news ? " (" + std::to_string(news) + " new)" : "") + "     R1 " + (login == Chat::View::In ? "Write" : "Log in") + "     ◀ ▶ Streams     " +
-                (chatOn ? "▲ Reply     △ Hide chat" : "△ Show chat") + "     □ Quality     Options  Close";
-            text.draw(stage, x, y + 132, text.fit(help, 24, room), 24, QUIET);
+                (chatOn ? "△ Hide chat" : "△ Show chat") + "     □ Quality" + (show.live && !paused ? "     Touchpad  Hide" : "") + "     Options  Close";
+            int letters = 24;
+            while (letters > 18 && text.width(help, letters) > room) letters--;
+            text.draw(stage, x, y + 132, text.fit(help, letters, room), letters, QUIET);
         }
         if (chatOn) {
             if (columnAgain) {
@@ -1538,17 +1549,17 @@ int main(int argc, char** argv) {
             bool in = login == Chat::View::In;
             int x = (wide - 1080) / 2, y = 150;
             stage.rounded(x, y, 1080, 640, 24, BAR);
-            text.draw(stage, x + 48, y + 36, in ? "Chat on your phone or laptop" : "Log in to chat", 42, WHITE, true);
+            text.draw(stage, x + 48, y + 36, "Log in to chat", 42, WHITE, true);
             if (page.address.empty()) text.draw(stage, x + 48, y + 130, "The page for your phone couldn't start. Close this and try again.", 28, WHITE);
             else {
                 text.draw(stage, x + 48, y + 116, "1   On a phone or laptop on the same Wi-Fi, open this in the browser:", 28, QUIET);
                 text.draw(stage, x + 92, y + 158, "http://" + page.address, 44, ACCENT, true);
                 text.draw(stage, x + 48, y + 242, "2   Type this code there:", 28, QUIET);
                 text.draw(stage, x + 92, y + 284, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
-                text.draw(stage, x + 48, y + 376, in ? "3   Live chat opens there. It keeps working after you close this." : "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
-                if (!in) text.draw(stage, x + 92, y + 416, "Paste it into the page that opened.", 28, QUIET);
+                text.draw(stage, x + 48, y + 376, "3   On destiny.gg, open your profile, then Developer, and make a login key.", 28, QUIET);
+                text.draw(stage, x + 92, y + 416, "Paste it into the page that opened.", 28, QUIET);
             }
-            std::string state = in ? (page.joined ? "Connected. " : "") + std::string("Logged in as ") + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
+            std::string state = in ? "Logged in as " + me + "." : login == Chat::View::Checking ? "Checking the key..." : login == Chat::View::Refused ? "DGG didn't accept that key. Try again." :
                 chatReady ? (page.joined ? "Connected. Waiting for your key..." : "Waiting for your phone or laptop...") : "Connecting to chat...";
             text.draw(stage, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
             text.draw(stage, x + 48, y + 572, "○ Close", 24, QUIET);

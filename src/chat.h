@@ -105,13 +105,8 @@ public:
     /** Whether this could be a name in chat. */
     static bool isName(const std::string& nick);
 
-    /** Everything that changed after change number [after], for the page. All of it if [run] isn't ours. */
-    std::string since(const std::string& run, unsigned after);
-
     /** People in chat whose name begins with [start], whoever spoke last first, and at most [most]. */
     std::vector<std::string> names(const std::string& start, size_t most);
-    /** Everyone in chat, as JSON for the page. */
-    std::string everyone();
     /** Whether [text] has the name [nick] in it as a word of its own. */
     static bool mentions(const std::string& text, const std::string& nick);
 
@@ -145,7 +140,7 @@ private:
     std::deque<std::string> seenOrder;
     bool connected = false;
     unsigned version = 1;
-    std::string key, me, trouble, said, run;
+    std::string key, me, trouble, said;
     unsigned lastId = 0, lastChange = 0;
     double clock = 0;
     /** Our name even while chat reconnects, which [me] isn't. */

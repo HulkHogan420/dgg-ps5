@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.6-5aaeff?style=flat-square" alt="Version 1.6">
+  <img src="https://img.shields.io/badge/version-1.7-5aaeff?style=flat-square" alt="Version 1.7">
   <img src="https://img.shields.io/badge/PS5-jailbroken-003791?style=flat-square&logo=playstation&logoColor=white" alt="For a jailbroken PS5">
   <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="Written in C++17">
 </p>
@@ -35,8 +35,6 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
   </tr>
 </table>
 
-You can also chat from a phone or laptop on the same Wi-Fi while the stream plays on the TV.
-
 <sub>The pictures use a made-up chat and drawn stand-ins for the streams.</sub>
 
 ## Buttons
@@ -48,11 +46,11 @@ You can also chat from a phone or laptop on the same Wi-Fi while the stream play
 | **□** | Picture quality |
 | **L1** | Menu |
 | **R1** | Write in chat, or log in first |
-| **◀ ▶** | What chat is watching |
-| **▲** | Choose a message, then ✕ to reply, □ to whisper or △ to ignore |
+| **D-pad left or right** | What chat is watching |
+| **D-pad up** | Choose a message, then ✕ to reply, □ to whisper or △ to ignore |
 | **Right stick** | Scroll chat |
 | **○** | Back to the newest message |
-| **Touchpad** | Show the title and buttons while chat is hidden |
+| **Touchpad** | Show or hide the title and buttons, which go away after a few seconds |
 | **Options**, twice | Close |
 
 ## Install
@@ -82,11 +80,10 @@ You can watch and read chat without logging in. To write:
 
 - YouTube videos that aren't live can't be played. Live ones can, but YouTube sometimes asks for proof that you're not a bot, and then DGG has to try again later.
 - Twitch usually shows a "Commercial break" screen for about 30 seconds when you open a stream.
-- Polls and whispers aren't on the phone page.
 
 ## More
 
-The [full guide](docs/GUIDE.md) covers whispers, emotes, the phone page, building and fixing problems.
+The [full guide](docs/GUIDE.md) covers whispers, emotes, the login key, building and fixing problems.
 
 ## License
 

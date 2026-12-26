@@ -7,7 +7,6 @@
 - [Polls and pinned messages](#polls-and-pinned-messages)
 - [Ignoring people](#ignoring-people)
 - [Emotes and settings](#emotes-and-settings)
-- [Chat on a phone or laptop](#chat-on-a-phone-or-laptop)
 - [The login key](#the-login-key)
 - [Building](#building)
 - [If something goes wrong](#if-something-goes-wrong)
@@ -18,7 +17,7 @@
 
 | Button | On the keyboard |
 |:---:|---|
-| **▲**, then **◀ ▶** and **✕** | Choose a suggestion and use it |
+| **D-pad up**, then left or right and **✕** | Choose a suggestion and use it |
 | **R1** | Use the first suggestion straight away |
 | **○** | Close the keyboard |
 
@@ -40,7 +39,7 @@ A long pinned message is cut short in chat. The menu shows all of it, and can hi
 
 ## Ignoring people
 
-Choose a message with **▲**, then press **△** twice to ignore whoever wrote it. `/ignore name` does the same, also from the phone page.
+Choose a message with **D-pad up**, then press **△** twice to ignore whoever wrote it. `/ignore name` does the same.
 
 - Their messages, whispers and donations are hidden. A line that several people wrote together, such as an emote with a count, stays.
 - What they write while ignored doesn't come back later.
@@ -51,22 +50,15 @@ Choose a message with **▲**, then press **△** twice to ignore whoever wrote 
 
 **Emotes** in the menu, or on the keyboard, shows all of them. **△** searches, **L1** and **R1** turn the page, and **✕** puts the chosen one in your message.
 
-Emotes play for a moment, and again for as long as their message is chosen with **▲**. They can also be set to move all the time.
+Emotes play for a moment, and again for as long as their message is chosen with **D-pad up**. They can also be set to move all the time.
 
 That, the chat's side, width and text size, and the pop-ups are in the menu under **Chat settings**.
 
-## Chat on a phone or laptop
-
-The page you log in on is also a live chat with emotes.
-
-- A device needs the code once and is then remembered.
-- The page works whenever DGG is open. It answers only devices in the home, and only ones that were let in.
-- New devices can join only while the panel with the code is open.
-- **Log out** forgets the key and every device.
-
 ## The login key
 
-The key is saved on the PS5 in a file called `login`, and the devices you let in are in `phone`. Both are in `/download0` or the app's folder.
+You paste the key into a page that DGG opens for your phone or laptop. The page answers only devices in the home that know the code on the TV, and it closes when the login screen does.
+
+The key is saved on the PS5 in a file called `login`, in `/download0` or the app's folder.
 
 - Anyone who can reach the PS5's open FTP server can read the key.
 - The key crosses the home Wi-Fi without its own encryption.

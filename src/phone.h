@@ -6,29 +6,20 @@
 #include <thread>
 
 /**
- * The live chat page for the user's own phone or laptop. It answers only devices in the home. A device
- * is let in with the code on the TV, which works only while its panel is open, and is then remembered.
+ * The page where the user's own phone or laptop gives the login key. It is there only while its panel is
+ * open on the TV, answers only devices in the home, and lets them in with the code shown there.
  */
 class Phone {
 public:
-    /** Pass the key or message on. Both give what went wrong, or nothing. Called on another thread. */
-    std::function<std::string(const std::string&)> onKey, onSay;
-    /** The chat since a change number, and the emotes and name colours, both as JSON. */
-    std::function<std::string(const std::string& run, unsigned after)> onChat;
-    std::function<std::string()> onEmotes;
-    /** Everyone in chat, as JSON. */
-    std::function<std::string()> onPeople;
-    /** Keeps the secret that let-in devices carry, or removes it when empty. */
-    std::function<void(const std::string&)> onSecret;
+    /** Passes the key on. Gives what went wrong, or nothing. Called on another thread. */
+    std::function<std::string(const std::string&)> onKey;
+    /** How the login is going: "out", "checking", "in" or "refused". Called on another thread. */
+    std::function<std::string()> onState;
 
     ~Phone() { stop(); }
-    /** Begins answering devices let in before. [secret] is what was kept then. */
-    void start(const std::string& secret);
     void stop();
-    /** Shows a new code, or stops accepting it. */
+    /** Opens the page with a new code, or closes it. */
     void panel(bool open);
-    /** Every device needs a code again. */
-    void forget();
 
     struct View {
         std::string address, code;

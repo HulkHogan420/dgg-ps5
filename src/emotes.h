@@ -65,9 +65,6 @@ public:
     NameLook look(const std::vector<std::string>& features);
     /** Goes up when something new can be drawn. */
     unsigned version() const { return news; }
-    /** The names, for the page on the phone. */
-    std::string page();
-
     /** For tests too. */
     static std::vector<Emote> read(const std::string& json, const std::string& css);
     /** The most important first. */
@@ -92,7 +89,6 @@ private:
     std::vector<Flair> flairs;
     std::vector<std::string> order;
     std::deque<Entry*> asked;
-    std::string forPage = "{\"emotes\":[]}";
     size_t held = 0;
     std::atomic<unsigned> news{0};
     std::atomic<bool> stopping{false};

@@ -8,7 +8,7 @@
 /** Letters on the screen, picked with the controller. Holds what has been written so far. */
 class Keyboard {
 public:
-    enum Act { Write, Shift, Signs, Space, Delete, Send, UsePhone, LogOut, Emotes };
+    enum Act { Write, Shift, Signs, Space, Delete, Send, LogOut, Emotes };
     std::string words;
     bool sure = false;
     /** Only for finding something: no sending, and nothing about the login. */
@@ -61,7 +61,7 @@ public:
         int count = int(keys[size_t(row)].size());
         column = (column + across + count) % count;
     }
-    /** Presses the chosen key. Only [Send], [UsePhone], [LogOut] and [Emotes] need something from the app. */
+    /** Presses the chosen key. Only [Send], [LogOut] and [Emotes] need something from the app. */
     Act press() {
         if (chosen >= 0) { accept(); return Write; }
         Key key = rows()[size_t(row)][size_t(column)];
@@ -90,7 +90,7 @@ public:
         to.fill(left, top, wide, to.h - top, back);
         text.draw(to, left + pad, top + 14, who, 24, secret ? Colour{0xF2, 0xC1, 0x4E} : quiet, secret);
         std::string help = "✕ Type   □ Delete   △ Space   L1 Capital";
-        if (!suggestions.empty()) help += "   ▲ Suggestions   R1 Use";
+        if (!suggestions.empty()) help += "   D-pad up  Suggestions   R1 Use";
         help += "   ○ Close";
         if (finding) help = "✕ Type   □ Delete   △ Back to the emotes";
         text.draw(to, left + wide - pad - text.width(help, 22), top + 16, help, 22, quiet);
@@ -146,7 +146,7 @@ private:
             for (const char* p = row; *p; p++) all.back().push_back({std::string(1, *p), Write, 1});
         }
         all.push_back({{"Shift", Shift, 1.5f}, {signs ? "abc" : "#+=", Signs, 1.5f}, {"Space", Space, 3.5f}, {"Delete", Delete, 1.5f}, {finding ? "Done" : "Send", Send, 2}});
-        if (!finding) all.push_back({{"Emotes", Emotes, 2.5f}, {"Chat on my phone or laptop", UsePhone, 4.5f}, {"Log out", LogOut, 3}});
+        if (!finding) all.push_back({{"Emotes", Emotes, 5}, {"Log out", LogOut, 5}});
         return all;
     }
     int row = 1, column = 0, chosen = -1;
