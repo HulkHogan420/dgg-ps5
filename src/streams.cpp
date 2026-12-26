@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include "json.h"
 #include "net.h"
 #include "player.h"
@@ -268,6 +269,15 @@ void Streams::start(const std::string& first) {
     view.name = first == "destiny" ? "Destiny" : view.channel;
     view.status = "Connecting...";
     follower = std::thread([this] { follow(); });
+#ifndef __PROSPERO__
+    // The site allows a limited number of connections an hour from one home, and tests with a made-up chat could
+    // use them all up. They get a made-up list instead, with one message on each line, or none.
+    if (std::getenv("DGG_LINES")) {
+        std::ifstream in(std::getenv("DGG_LIST") ? std::getenv("DGG_LIST") : "");
+        for (std::string line; std::getline(in, line);) embeds(line);
+        return;
+    }
+#endif
     lister = std::thread([this] {
         Socket wire;
         wire.onText = [this](const std::string& text) { embeds(text); };
