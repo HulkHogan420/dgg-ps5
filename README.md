@@ -26,12 +26,16 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
     <td width="50%" valign="top"><img src="docs/images/write.webp" alt="The on-screen keyboard suggesting emotes"><br><b>Write in chat</b><br>The keyboard suggests emotes and names as you type, and there's a searchable list of every emote.</td>
   </tr>
   <tr>
+    <td valign="top"><img src="docs/images/people.webp" alt="A list of everyone in chat and what they are watching"><br><b>See who's in chat</b><br>Find anyone, see what they're watching, then mention, whisper to or highlight them.</td>
+    <td valign="top"><img src="docs/images/emotes.webp" alt="The list of emotes with starred ones first"><br><b>Star your favorite emotes</b><br>Press □ on an emote to keep it at the top of the list.</td>
+  </tr>
+  <tr>
     <td valign="top"><img src="docs/images/vote.webp" alt="A poll with three choices"><br><b>Vote in polls</b><br>Running polls sit at the top of chat, with live results.</td>
     <td valign="top"><img src="docs/images/full.webp" alt="Full screen video with a small pop-up"><br><b>Go full screen</b><br>Hide chat and get a small pop-up when someone says your name.</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/images/menu.webp" alt="The menu with replies, mentions, whispers and settings"><br><b>Replies, mentions and whispers</b><br>Everything is one press away in the menu.</td>
-    <td valign="top"><img src="docs/images/settings.webp" alt="Chat settings"><br><b>Make it yours</b><br>Choose chat's side, width and text size, how emotes move, and who to ignore.</td>
+    <td valign="top"><img src="docs/images/settings.webp" alt="Chat settings"><br><b>Make it yours</b><br>Choose chat's side and size, hide messages marked NSFW, star out bad words, and more.</td>
   </tr>
 </table>
 
