@@ -30,6 +30,8 @@ struct Emote {
     int w = 0, h = 0;
     /** The subscription it needs, or 0. */
     int tier = 0;
+    /** Only for subscribers of the Blue Wave podcast. */
+    bool podcast = false;
 };
 
 /** What the site calls a flair: a colour for someone's name, a badge before it, or both. */

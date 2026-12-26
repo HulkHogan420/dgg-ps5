@@ -596,7 +596,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.9 starting");
+    logLine("DGG 1.10 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -1693,7 +1693,7 @@ int main(int argc, char** argv) {
             if (!seeking) {
                 if (size_t(choice) < grid.size()) {
                     const Emote& e = *grid[size_t(choice)];
-                    const std::string needs = e.tier > 0 ? "Only for tier " + std::to_string(e.tier) + " subscribers" : "";
+                    const std::string needs = e.podcast ? "Only for Blue Wave Podcast subscribers" : e.tier > 0 ? "Only for tier " + std::to_string(e.tier) + " subscribers" : "";
                     const int room = needs.empty() ? 0 : text.width(needs, 22) + 24;
                     text.draw(stage, x + 36, end - 94, text.fit(e.name, 26, wideCard - 72 - room, true), 26, WHITE, true);
                     text.draw(stage, x + wideCard - 36 - text.width(needs, 22), end - 91, needs, 22, GOLD);

@@ -19,6 +19,13 @@ extern "C" {
 // Enough for every emote in use at once. Past this, new ones are shown without moving.
 static const size_t MOST = size_t(64) << 20;
 static const int MOST_FRAMES = 160, TALLEST = 46;
+// Where the site itself gets its emotes and badges. The older cdn.destiny.gg lacks the newest ones.
+static const std::string PLACE_OF_LISTS = "https://r2cdn.destiny.gg/";
+
+/** Pictures are only fetched from the site's own places. */
+static bool fromSite(const std::string& url) {
+    return !url.compare(0, PLACE_OF_LISTS.size(), PLACE_OF_LISTS) || !url.compare(0, 23, "https://cdn.destiny.gg/");
+}
 
 const std::vector<uint8_t>& EmotePicture::at(uint32_t age, bool& moving, bool again) const {
     if (frames.size() < 2) return frames[0];
@@ -75,10 +82,11 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
         Emote e;
         e.name = item["prefix"].str();
         e.tier = int(item["minimumSubTier"].num());
+        e.podcast = item["patreonOnly"].yes();
         e.url = image["url"].str();
         int full = int(image["width"].num());
         e.height = int(image["height"].num());
-        if (e.name.empty() || e.url.compare(0, 23, "https://cdn.destiny.gg/") || full < 1 || e.height < 1 || full > 16384 || e.height > 1024) continue;
+        if (e.name.empty() || !fromSite(e.url) || full < 1 || e.height < 1 || full > 16384 || e.height > 1024) continue;
         const std::string& rule = rules[e.name];
         int steps = 1;
         for (std::sregex_iterator i(rule.begin(), rule.end(), STEPS), none; i != none; ++i) steps = std::max(steps, std::atoi((*i)[1].str().c_str()));
@@ -127,7 +135,7 @@ std::vector<Flair> Emotes::readFlairs(const std::string& json) {
             e.width = int(image["width"].num());
             e.height = int(image["height"].num());
             const std::string url = image["url"].str();
-            if (url.compare(0, 23, "https://cdn.destiny.gg/") == 0 && e.width > 0 && e.height > 0 && e.width <= 256 && e.height <= 256) {
+            if (fromSite(url) && e.width > 0 && e.height > 0 && e.width <= 256 && e.height <= 256) {
                 // No emote or word in chat can have this name.
                 e.name = "\x01" + f.name;
                 e.url = url;
@@ -461,7 +469,7 @@ void Emotes::stop() {
 
 bool Emotes::load() {
     std::string json, css;
-    if (!httpGet("https://cdn.destiny.gg/emotes/emotes.json", json) || !httpGet("https://cdn.destiny.gg/emotes/emotes.css", css)) return false;
+    if (!httpGet(PLACE_OF_LISTS + "emotes/emotes.json", json) || !httpGet(PLACE_OF_LISTS + "emotes/emotes.css", css)) return false;
     std::vector<Emote> list = read(json, css);
     if (list.empty()) return false;
     std::lock_guard<std::mutex> hold(lock);
@@ -477,7 +485,7 @@ bool Emotes::load() {
 
 bool Emotes::loadFlairs() {
     std::string json;
-    if (!httpGet("https://cdn.destiny.gg/flairs/flairs.json", json)) return false;
+    if (!httpGet(PLACE_OF_LISTS + "flairs/flairs.json", json)) return false;
     std::vector<Flair> list = readFlairs(json);
     if (list.empty()) return false;
     std::lock_guard<std::mutex> hold(lock);

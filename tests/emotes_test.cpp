@@ -26,6 +26,11 @@ int main(int, char** argv) {
     check(hands.size() == 1 && hands[0].width == 32, "rules for every chat message count, special places don't");
     check(Emotes::read("{", "}").empty() && Emotes::read("[]", ".emote.A {").empty(), "broken lists give nothing");
 
+    auto wave = Emotes::read(R"([{"prefix":"Wave","patreonOnly":true,"image":[{"url":"https://r2cdn.destiny.gg/a.gif","width":500,"height":500}]},
+        {"prefix":"Other","image":[{"url":"https://example.com/a.gif","width":30,"height":30}]},{"prefix":"Alike","image":[{"url":"https://r2cdn.destiny.gg.example.com/a.gif","width":30,"height":30}]}])",
+        ".emote.Wave { height: 500px; width: 500px; }\n.emote.Wave { --size: 32px; width: var(--size); height: var(--size); }");
+    check(wave.size() == 1 && wave[0].podcast && !wave[0].strip && wave[0].w == 46 && wave[0].h == 46, "a very large picture gets a normal size, and only the site's own pictures count");
+
     Emotes emotes;
     emotes.start();
     for (int i = 0; i < 200 && !emotes.version(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -33,6 +38,10 @@ int main(int, char** argv) {
     std::vector<std::string> all;
     for (const Emote* e : emotes.with("")) all.push_back(e->name);
     check(all.size() > 300, std::to_string(all.size()) + " emotes listed");
+    std::string lacking;
+    for (const char* name : {"AitherWave", "BlueWave", "CRACKED", "ComfyAYA", "ComfyDog", "Cucked", "DRAMA", "Dancer", "DatGeoff", "DestiSenpaii", "Dravewin", "FeelsAmazingMan", "FeelsDankMan", "FuckMyChungusLife", "KING", "MOPPING", "OhMyDog", "PepegaCredit", "TRUTHED", "VIDEOGAMES", "fishEZ", "lookDown", "monkaVirus", "nathanFeels", "triHarder"})
+        if (!emotes.find(name)) lacking += std::string(" ") + name;
+    check(lacking.empty(), "the 25 that were missing are here" + lacking);
     auto om = emotes.startingWith("om", 4);
     check(!om.empty() && om[0] == "OMEGALUL" && std::find(om.begin(), om.end(), "omgBruh") != om.end(), "emote suggestions ignore case and follow site order");
     auto pepe = emotes.startingWith("pepeh", 4);
