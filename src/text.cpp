@@ -15,8 +15,17 @@ static inline void blend(uint8_t* d, int r, int g, int b, int a) {
 void Canvas::fill(int x, int y, int width, int height, Colour c) {
     int x1 = std::min(x + width, w), y1 = std::min(y + height, h);
     x = std::max(x, 0);
+    if (x >= x1) return;
     for (y = std::max(y, 0); y < y1; y++) {
         uint8_t* d = dots + y * pitch + x * 4;
+        // Most of what is drawn isn't see-through, and that is much quicker.
+        if (c.a == 255) {
+            const uint8_t one[4] = {c.r, c.g, c.b, 255};
+            uint32_t dot;
+            std::memcpy(&dot, one, 4);
+            std::fill_n(reinterpret_cast<uint32_t*>(d), x1 - x, dot);
+            continue;
+        }
         for (int i = x; i < x1; i++, d += 4) blend(d, c.r, c.g, c.b, c.a);
     }
 }

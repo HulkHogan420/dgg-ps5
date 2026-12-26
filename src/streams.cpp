@@ -33,6 +33,8 @@ static std::vector<Size> sizes(const std::string& list, const std::string& base)
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const Size& a, const Size& b) { return a.height > b.height; });
+    // The one without a height is only the sound, if the others have one.
+    while (found.size() > 1 && found[0].height > 1 && found.back().height == 1) found.pop_back();
     return found;
 }
 
@@ -288,8 +290,10 @@ bool Streams::changed(unsigned& known, View& out) {
     return true;
 }
 
-void Streams::update(const char* status) {
+void Streams::update(unsigned asked, const char* status) {
     std::lock_guard<std::mutex> hold(lock);
+    // Something else was chosen meanwhile, and this isn't about that.
+    if (wish != asked) return;
     view.status = status;
     version++;
 }
@@ -439,7 +443,7 @@ void Streams::follow() {
         }
         const std::string site = Channel::siteName(on);
         if (now.answer != About::Known) {
-            update((now.answer == About::Missing ? "There is no such channel on " + site : "Can't reach " + site + ". Trying again...").c_str());
+            update(asked, (now.answer == About::Missing ? "There is no such channel on " + site : "Can't reach " + site + ". Trying again...").c_str());
             pause(std::min(30, 5 << std::min(failures++, 3)));
             continue;
         }
@@ -477,7 +481,7 @@ void Streams::follow() {
         for (const Size& size : all) if (!best || best->height > most) best = &size;
         if (!best) {
             logLine("No video from %s", site.c_str());
-            update((site + " didn't give a video. Trying again...").c_str());
+            update(asked, (site + " didn't give a video. Trying again...").c_str());
             pause(std::min(30, 5 << std::min(failures++, 3)));
             continue;
         }
@@ -514,7 +518,7 @@ void Streams::follow() {
                 failures = std::chrono::steady_clock::now() - began > std::chrono::seconds(60) ? 0 : failures + 1;
                 logLine("Video ended");
                 kept.clear();
-                update("Reconnecting...");
+                update(asked, "Reconnecting...");
                 pause(std::min(20, 1 << std::min(failures, 5)));
                 break;
             }

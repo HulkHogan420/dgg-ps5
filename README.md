@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.7-5aaeff?style=flat-square" alt="Version 1.7">
+  <img src="https://img.shields.io/badge/version-1.8-5aaeff?style=flat-square" alt="Version 1.8">
   <img src="https://img.shields.io/badge/PS5-jailbroken-003791?style=flat-square&logo=playstation&logoColor=white" alt="For a jailbroken PS5">
   <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="Written in C++17">
 </p>

@@ -54,7 +54,7 @@ public:
 
 private:
     void follow();
-    void update(const char* status);
+    void update(unsigned asked, const char* status);
     void wake();
 
     class Player& player;

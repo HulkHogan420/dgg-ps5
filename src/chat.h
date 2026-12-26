@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <map>
@@ -58,6 +59,8 @@ class Chat {
 public:
     void start();
     void stop();
+    /** Whether a word is an emote. Only emotes are counted instead of repeated. Set it before [start]. */
+    std::function<bool(const std::string&)> isEmote;
 
     struct View {
         std::vector<std::shared_ptr<const Message>> messages;

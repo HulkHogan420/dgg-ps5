@@ -28,7 +28,12 @@ void Chat::start() {
     thread = std::thread([this] {
         Socket wire;
         socket = &wire;
-        wire.onOpen = [] { logLine("Chat connected"); };
+        wire.onOpen = [this] {
+            logLine("Chat connected");
+            // It is sent again if it's still pinned.
+            std::lock_guard<std::mutex> hold(lock);
+            if (pinned) { pinned = nullptr; version++; }
+        };
         wire.onText = [this](const std::string& text) { line(text); };
         wire.onClose = [this] {
             std::lock_guard<std::mutex> hold(lock);
@@ -286,7 +291,10 @@ static double moment(const Json& json) {
     int y = 0, mo = 0, d = 0, h = 0, mi = 0;
     double s = 0;
     if (std::sscanf(json.str().c_str(), "%d-%d-%dT%d:%d:%lf", &y, &mo, &d, &h, &mi, &s) < 6) return 0;
-    return ((((mo * 31.0 + d) * 24 + h) * 60 + mi) * 60 + s) * 1000;
+    // Days are counted from March, so that the short month comes last.
+    if (mo < 3) { mo += 12; y--; }
+    const double days = 365.0 * y + y / 4 - y / 100 + y / 400 + (153 * (mo - 3) + 2) / 5 + d;
+    return (((days * 24 + h) * 60 + mi) * 60 + s) * 1000;
 }
 
 void Chat::startPoll(const Json& json) {
@@ -404,10 +412,10 @@ void Chat::line(const std::string& text) {
 void Chat::add(Message message) {
     message.when = clock;
     message.id = 0;
-    // The same words by several people in a row, usually an emote, become one line with a count.
-    if (message.kind == Message::Said && !messages.empty()) {
+    // The same emote by several people in a row becomes one line with a count.
+    if (message.kind == Message::Said && !message.action && !messages.empty()) {
         const Message& last = *messages.back();
-        if (last.kind == Message::Said && last.text == message.text && message.text.find(' ') == std::string::npos) {
+        if (last.kind == Message::Said && !last.action && last.text == message.text && message.text.find(' ') == std::string::npos && (!isEmote || isEmote(message.text))) {
             message.combo = last.combo + 1;
             message.id = last.id;
             messages.pop_back();

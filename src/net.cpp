@@ -52,9 +52,11 @@ void rest(int ms, const std::atomic<bool>& stop) {
     for (; ms > 0 && !stop; ms -= 50) std::this_thread::sleep_for(std::chrono::milliseconds(50));
 }
 
-static CURL* prepare(const std::string& url) {
-    CURL* curl = curl_easy_init();
+/** Sets up [used] again if there is one. */
+static CURL* prepare(const std::string& url, CURL* used = nullptr) {
+    CURL* curl = used ? used : curl_easy_init();
     if (!curl) return nullptr;
+    if (used) curl_easy_reset(curl);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_CAINFO, certificates.c_str());
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
@@ -97,8 +99,13 @@ static bool load(const std::string& url, const std::string* json, const std::str
     }
 #endif
     long code = 0;
-    CURL* curl = prepare(url);
+    // Each thread keeps one, so that pictures from the same site come over one connection.
+    // The few threads that load pages last as long as the app does, so it's never thrown away.
+    static thread_local CURL* kept = nullptr;
+    CURL* curl = kept = prepare(url, kept);
     if (!curl) return false;
+    // An older connection may have died without saying so.
+    curl_easy_setopt(curl, CURLOPT_MAXAGE_CONN, 20L);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "DGG-PS5/0.1");
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 20L);
@@ -114,7 +121,6 @@ static bool load(const std::string& url, const std::string* json, const std::str
     }
     CURLcode result = curl_easy_perform(curl);
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &code);
-    curl_easy_cleanup(curl);
     curl_slist_free_all(headers);
     if (status) *status = code;
     if (result != CURLE_OK) logLine("Couldn't load a page: %s", curl_easy_strerror(result));
@@ -219,7 +225,12 @@ void Socket::listen(const std::atomic<bool>& stop) {
     std::string message;
     std::string part(65536, 0);
     int quiet = 0;
+    auto awake = std::chrono::system_clock::now();
     while (!stop) {
+        // Rest mode drops connections without saying so. A gap in time means it has just ended.
+        auto clock = std::chrono::system_clock::now();
+        if (clock - awake > std::chrono::seconds(20)) return;
+        awake = clock;
         // Take apart every whole piece that has arrived.
         while (left.size() >= 2) {
             auto byte = [&](size_t i) { return (unsigned long long)(unsigned char)left[i]; };

@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -77,6 +78,8 @@ private:
         Emote emote;
         State state = Idle;
         bool still = false;
+        /** After a failed download: when to try again. */
+        std::chrono::steady_clock::time_point again{};
         std::shared_ptr<const EmotePicture> picture;
     };
     void work(bool first);

@@ -17,6 +17,24 @@ int main() {
     check(see().messages.size() == 1, "repeated history ignored");
     for (int i = 2; i < 5; i++) chat.line("MSG {\"nick\":\"u" + std::to_string(i) + "\",\"data\":\"OMEGALUL\",\"timestamp\":" + std::to_string(i) + "}");
     check(see().messages.size() == 2 && v.messages.back()->combo == 3, "combo");
+    {
+        Chat c; Chat::View w; unsigned k = 0;
+        c.isEmote = [](const std::string& word) { return word == "OMEGALUL"; };
+        auto count = [&] { k = 0; c.changed(k, w); return w.messages.size(); };
+        c.line(R"(MSG {"nick":"a","data":"yes","timestamp":1})"); c.line(R"(MSG {"nick":"b","data":"yes","timestamp":2})");
+        check(count() == 2, "the same ordinary word by two people stays two messages");
+        c.line(R"(MSG {"nick":"a","data":"OMEGALUL","timestamp":3})"); c.line(R"(MSG {"nick":"b","data":"/me OMEGALUL","timestamp":4})");
+        check(count() == 4, "an action isn't counted with the emote before it");
+        c.line(R"(MSG {"nick":"a","data":"OMEGALUL","timestamp":5})"); c.line(R"(MSG {"nick":"b","data":"OMEGALUL","timestamp":6})");
+        check(count() == 5 && w.messages.back()->combo == 2, "emotes are still counted");
+        for (const char* when : {"2026-06-30T23:59:50|2026-07-01T00:00:20", "2026-02-28T23:59:50|2026-03-01T00:00:20", "2026-12-31T23:59:50|2027-01-01T00:00:20"}) {
+            std::string both = when;
+            c.line("POLLSTART {\"question\":\"q\",\"options\":[\"a\",\"b\"],\"time\":60000,\"start\":\"" + both.substr(0, 19) + "\",\"now\":\"" + both.substr(20) + "\"}");
+            count();
+            long long left = w.poll ? w.poll->ends - Chat::clockNow() : -1;
+            check(left > 29000 && left <= 30000, "a poll over the end of a month has the right time left");
+        }
+    }
     chat.line(R"(MSG {"nick":"Bob","data":">green","timestamp":9,"subscription":{"tier":1}})");
     check(see().messages.back()->green && v.messages.back()->subscriber, "green text");
     chat.line(R"(MUTE {"nick":"Bot","data":"bob","duration":600,"timestamp":10})");

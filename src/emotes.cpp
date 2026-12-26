@@ -532,13 +532,17 @@ void Emotes::work(bool first) {
         }
         std::string file;
         std::shared_ptr<EmotePicture> made;
-        bool got = false;
-        for (int tries = 0; tries < 3 && !got && !stopping; tries++) {
-            if (tries) rest(3000 << tries, stopping);
-            got = !stopping && httpGet(next->emote.url, file);
+        long answer = 0;
+        const bool got = httpGet(next->emote.url, file, &answer);
+        if (stopping) return;
+        if (!got && (answer < 400 || answer >= 500 || answer == 408 || answer == 429)) {
+            // The network or the site is away, such as after rest mode. The emote itself may be fine, so ask again later.
+            std::lock_guard<std::mutex> hold(lock);
+            next->state = Idle;
+            next->again = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            continue;
         }
         if (got) made = open(next->emote, file, still);
-        if (stopping) return;
         if (!made) logLine("Can't show the %s %s", next->emote.name[0] == 1 ? "badge" : "emote", next->emote.name.c_str() + (next->emote.name[0] == 1));
         std::lock_guard<std::mutex> hold(lock);
         if (made) held += made->frames.size() * made->frames[0].size();
@@ -579,7 +583,7 @@ std::vector<std::string> Emotes::startingWith(const std::string& start, size_t m
 std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote, bool still) {
     std::lock_guard<std::mutex> hold(lock);
     Entry& entry = (still ? stills : all)[emote->name];
-    if (entry.state == Idle) {
+    if (entry.state == Idle && std::chrono::steady_clock::now() >= entry.again) {
         entry.state = Asked;
         entry.still = still;
         if (still) entry.emote = *emote;
