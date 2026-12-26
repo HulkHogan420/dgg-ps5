@@ -27,6 +27,24 @@ struct Emote {
     bool strip = false;
     /** On the TV. */
     int w = 0, h = 0;
+    /** The subscription it needs, or 0. */
+    int tier = 0;
+};
+
+/** What the site calls a flair: a colour for someone's name, a badge before it, or both. */
+struct Flair {
+    std::string name;
+    bool coloured = false, rainbow = false;
+    uint8_t r = 0, g = 0, b = 0;
+    /** Without an address there is no badge. */
+    Emote badge;
+};
+
+/** How a name is shown. Until [known], the site's list hasn't arrived. */
+struct NameLook {
+    bool known = false, coloured = false, rainbow = false;
+    uint8_t r = 0, g = 0, b = 0;
+    std::vector<const Emote*> badges;
 };
 
 /** DGG's emotes. The list and each picture are fetched on other threads, pictures only once used. */
@@ -38,15 +56,22 @@ public:
     const Emote* find(const std::string& word);
     /** Emote names that start with [start], ignoring case, best first and at most [most]. */
     std::vector<std::string> startingWith(const std::string& start, size_t most);
-    /** Its picture, or nothing until it has arrived. */
-    std::shared_ptr<const EmotePicture> picture(const Emote* emote);
+    /** The emotes with [part] in their name, ignoring case. Those that start with it come first. */
+    std::vector<const Emote*> with(const std::string& part);
+    /** Its picture, or nothing until it has arrived. [still] ones are kept apart, so that a list of
+        them all doesn't use up the memory for moving ones. */
+    std::shared_ptr<const EmotePicture> picture(const Emote* emote, bool still = false);
+    /** The colour and badges that go with what chat says about someone. */
+    NameLook look(const std::vector<std::string>& features);
     /** Goes up when something new can be drawn. */
     unsigned version() const { return news; }
-    /** The names, and the colours of people's names, for the page on the phone. */
+    /** The names, for the page on the phone. */
     std::string page();
 
     /** For tests too. */
     static std::vector<Emote> read(const std::string& json, const std::string& css);
+    /** The most important first. */
+    static std::vector<Flair> readFlairs(const std::string& json);
     static std::shared_ptr<EmotePicture> open(const Emote& emote, const std::string& file, bool still);
 
 private:
@@ -54,16 +79,20 @@ private:
     struct Entry {
         Emote emote;
         State state = Idle;
+        bool still = false;
         std::shared_ptr<const EmotePicture> picture;
     };
     void work(bool first);
     bool load();
+    bool loadFlairs();
     std::mutex lock;
     std::condition_variable turned;
-    std::unordered_map<std::string, Entry> all;
+    std::unordered_map<std::string, Entry> all, stills;
+    /** Never changes once it has arrived. */
+    std::vector<Flair> flairs;
     std::vector<std::string> order;
     std::deque<Entry*> asked;
-    std::string forPage = "{\"emotes\":[],\"colours\":[]}";
+    std::string forPage = "{\"emotes\":[]}";
     size_t held = 0;
     std::atomic<unsigned> news{0};
     std::atomic<bool> stopping{false};

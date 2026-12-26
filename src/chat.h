@@ -98,6 +98,13 @@ public:
     void read(const std::string& nick);
     static long long clockNow();
 
+    /** Stops or starts showing what someone writes, whispers included. Chat isn't told. Gives what went wrong, or nothing. */
+    std::string ignore(const std::string& nick, bool on);
+    /** Gives the ignored people if they changed since [version], in the order of the alphabet. */
+    bool ignoring(unsigned& version, std::vector<std::string>& names);
+    /** Whether this could be a name in chat. */
+    static bool isName(const std::string& nick);
+
     /** Everything that changed after change number [after], for the page. All of it if [run] isn't ours. */
     std::string since(const std::string& run, unsigned after);
 
@@ -123,12 +130,17 @@ private:
     Talk& talk(const std::string& nick);
     void refuse(const std::string& why);
     void settle();
+    bool skips(const std::string& nick) const;
+    bool skips(const Message& message) const;
 
     std::mutex lock;
     std::deque<std::shared_ptr<const Message>> messages;
     std::shared_ptr<const Message> pinned;
     /** Everyone in chat: the name in small letters, then as they write it. */
     std::map<std::string, std::string> people;
+    /** The ignored, in the same way. */
+    std::map<std::string, std::string> ignored;
+    unsigned ignoredVersion = 1;
     std::unordered_set<std::string> seen;
     std::deque<std::string> seenOrder;
     bool connected = false;

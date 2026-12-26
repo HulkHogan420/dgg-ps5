@@ -8,9 +8,11 @@
 /** Letters on the screen, picked with the controller. Holds what has been written so far. */
 class Keyboard {
 public:
-    enum Act { Write, Shift, Signs, Space, Delete, Send, UsePhone, LogOut };
+    enum Act { Write, Shift, Signs, Space, Delete, Send, UsePhone, LogOut, Emotes };
     std::string words;
     bool sure = false;
+    /** Only for finding something: no sending, and nothing about the login. */
+    bool finding = false;
 
     /** Words to offer while one is being typed. The last [names] of them are people, the rest emotes. */
     void offer(std::vector<std::string> next, size_t names = 0) {
@@ -59,7 +61,7 @@ public:
         int count = int(keys[size_t(row)].size());
         column = (column + across + count) % count;
     }
-    /** Presses the chosen key. Only [Send], [UsePhone] and [LogOut] need something from the app. */
+    /** Presses the chosen key. Only [Send], [UsePhone], [LogOut] and [Emotes] need something from the app. */
     Act press() {
         if (chosen >= 0) { accept(); return Write; }
         Key key = rows()[size_t(row)][size_t(column)];
@@ -90,19 +92,20 @@ public:
         std::string help = "✕ Type   □ Delete   △ Space   L1 Capital";
         if (!suggestions.empty()) help += "   ▲ Suggestions   R1 Use";
         help += "   ○ Close";
+        if (finding) help = "✕ Type   □ Delete   △ Back to the emotes";
         text.draw(to, left + wide - pad - text.width(help, 22), top + 16, help, 22, quiet);
         to.rounded(left + pad, top + 52, wide - pad * 2, 60, 12, key);
         // The end of what's written is what matters while writing.
         size_t from = 0;
         while (from < words.size() && text.width(words.substr(from), 30) > wide - pad * 2 - 60) Text::next(words, from);
         int x = left + pad + 20;
-        if (words.empty()) text.draw(to, x + 10, top + 61, secret ? "Write a whisper. Only they will see it" : "Write a message", 30, quiet);
+        if (words.empty()) text.draw(to, x + 10, top + 61, finding ? "Any part of the name" : secret ? "Write a whisper. Only they will see it" : "Write a message", 30, quiet);
         else x = text.draw(to, x, top + 61, words.substr(from), 30, white);
         to.fill(x + 2, top + 64, 3, 36, accent);
         const int bar = top + 120;
         to.rounded(left + pad, bar, wide - pad * 2, 52, 12, key);
         if (suggestions.empty()) {
-            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, "Type two letters of an emote or a name, or @ for names only", 22, quiet);
+            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, finding ? "The emotes above change as you type" : "Type two letters of an emote or a name, or @ for names only", 22, quiet);
         } else {
             int at = left + pad + 12;
             for (size_t i = 0; i < suggestions.size(); i++) {
@@ -142,8 +145,8 @@ private:
             all.emplace_back();
             for (const char* p = row; *p; p++) all.back().push_back({std::string(1, *p), Write, 1});
         }
-        all.push_back({{"Shift", Shift, 1.5f}, {signs ? "abc" : "#+=", Signs, 1.5f}, {"Space", Space, 3.5f}, {"Delete", Delete, 1.5f}, {"Send", Send, 2}});
-        all.push_back({{"Chat on my phone or laptop", UsePhone, 5}, {"Log out", LogOut, 5}});
+        all.push_back({{"Shift", Shift, 1.5f}, {signs ? "abc" : "#+=", Signs, 1.5f}, {"Space", Space, 3.5f}, {"Delete", Delete, 1.5f}, {finding ? "Done" : "Send", Send, 2}});
+        if (!finding) all.push_back({{"Emotes", Emotes, 2.5f}, {"Chat on my phone or laptop", UsePhone, 4.5f}, {"Log out", LogOut, 3}});
         return all;
     }
     int row = 1, column = 0, chosen = -1;

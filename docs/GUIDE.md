@@ -5,6 +5,7 @@
 - [Chat](#chat)
 - [Whispers](#whispers)
 - [Polls and pinned messages](#polls-and-pinned-messages)
+- [Ignoring people](#ignoring-people)
 - [Emotes and settings](#emotes-and-settings)
 - [Chat on a phone or laptop](#chat-on-a-phone-or-laptop)
 - [The login key](#the-login-key)
@@ -21,13 +22,15 @@
 | **R1** | Use the first suggestion straight away |
 | **○** | Close the keyboard |
 
+Names have the same colors and badges as on destiny.gg.
+
 ## Whispers
 
 Whispers work while DGG is open and are kept only in memory. Older ones, and any that come while DGG is closed, are on destiny.gg.
 
 - A pop-up shows only who wrote, not what, because other people may see the TV.
 - `/w name message` also sends a whisper.
-- Other commands that begin with `/` are not sent at all, so a private answer can't end up in chat.
+- Apart from `/me`, `/ignore` and `/unignore`, other commands that begin with `/` are not sent at all, so a private answer can't end up in chat.
 
 ## Polls and pinned messages
 
@@ -35,7 +38,18 @@ A running poll is shown at the top of chat. Open the menu with **L1** to vote.
 
 A long pinned message is cut short in chat. The menu shows all of it, and can hide it from chat until a new one is pinned.
 
+## Ignoring people
+
+Choose a message with **▲**, then press **△** twice to ignore whoever wrote it. `/ignore name` does the same, also from the phone page.
+
+- Their messages, whispers and donations are hidden. A line that several people wrote together, such as an emote with a count, stays.
+- What they write while ignored doesn't come back later.
+- To undo it, open **Ignored people** in the menu, or write `/unignore name`.
+- The names are kept only on this PS5, in a file called `ignored`. The list on destiny.gg is separate.
+
 ## Emotes and settings
+
+**Emotes** in the menu, or on the keyboard, shows all of them. **△** searches, **L1** and **R1** turn the page, and **✕** puts the chosen one in your message.
 
 Emotes play for a moment, and again for as long as their message is chosen with **▲**. They can also be set to move all the time.
 

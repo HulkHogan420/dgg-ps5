@@ -126,16 +126,72 @@ std::string Chat::write(const std::string& text) {
             if (nick[0] == '@') nick.erase(0, 1);
             return whisper(nick, text.substr(words));
         }
+        if (command == "/ignore" || command == "/unignore") {
+            const bool on = command == "/ignore";
+            size_t from = text.find_first_not_of(' ', std::min(space, text.size())), to = text.find(' ', std::min(from, text.size()));
+            if (from == std::string::npos || text.find_first_not_of(' ', std::min(to, text.size())) != std::string::npos) return "Write it like this: " + command + " name";
+            std::string nick = text.substr(from, to - from);
+            if (nick[0] == '@') nick.erase(0, 1);
+            std::string wrong = ignore(nick, on);
+            if (!wrong.empty()) return wrong;
+            std::lock_guard<std::mutex> hold(lock);
+            Message m;
+            m.kind = Message::Notice;
+            m.text = on ? "You're ignoring " + nick + ". Write /unignore " + nick + " to undo it." : "You're no longer ignoring " + nick + ".";
+            add(m);
+            version++;
+            return "";
+        }
         // Chat would show it to everyone, such as a private answer that begins with "/r".
         if (command != "/me") return "DGG on the PS5 doesn't know " + command.substr(0, 20) + ", so nothing was sent.";
     }
     return say(text) ? "" : "Chat isn't connected right now. Try again in a moment.";
 }
 
+bool Chat::isName(const std::string& nick) {
+    return !nick.empty() && nick.size() <= 40 && std::all_of(nick.begin(), nick.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+}
+
+std::string Chat::ignore(const std::string& nick, bool on) {
+    std::lock_guard<std::mutex> hold(lock);
+    const std::string who = lower(nick);
+    if (!isName(nick)) return "That isn't a name in chat.";
+    if (on && who == lower(self)) return "You can't ignore yourself.";
+    if (on == (ignored.count(who) > 0)) return on ? "You're already ignoring " + nick + "." : "You aren't ignoring " + nick + ".";
+    if (on && ignored.size() >= 1000) return "That's too many ignored people. Stop ignoring someone first.";
+    if (on) ignored[who] = nick; else ignored.erase(who);
+    ignoredVersion++;
+    talkVersion++;
+    version++;
+    // The page on the phone starts over, as its older messages change too.
+    run.clear();
+    return "";
+}
+
+bool Chat::ignoring(unsigned& known, std::vector<std::string>& names) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (known == ignoredVersion) return false;
+    known = ignoredVersion;
+    names.clear();
+    for (const auto& one : ignored) names.push_back(one.second);
+    return true;
+}
+
+/** Call while holding the lock. */
+bool Chat::skips(const std::string& nick) const {
+    if (ignored.empty() || nick.empty()) return false;
+    const std::string who = lower(nick);
+    return ignored.count(who) && who != lower(self);
+}
+
+/** One line for several people stays, as it isn't only theirs. */
+bool Chat::skips(const Message& message) const { return message.kind == Message::Said && message.combo == 1 && skips(message.nick); }
+
 std::string Chat::whisper(const std::string& nick, const std::string& text) {
     std::lock_guard<std::mutex> hold(lock);
-    if (nick.empty() || nick.size() > 40 || !std::all_of(nick.begin(), nick.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; })) return "That isn't a name in chat.";
+    if (!isName(nick)) return "That isn't a name in chat.";
     if (lower(nick) == lower(self)) return "You can't whisper to yourself.";
+    if (skips(nick)) return "You're ignoring " + nick + ". Stop ignoring them first.";
     if (text.empty()) return "Write a message first.";
     if (!connected || me.empty() || outgoing.size() > 4) return "Chat isn't connected right now. Try again in a moment.";
     trouble.clear();
@@ -186,7 +242,8 @@ bool Chat::talks(unsigned& known, std::vector<Talk>& all) {
     std::lock_guard<std::mutex> hold(lock);
     if (known == talkVersion) return false;
     known = talkVersion;
-    all = conversations;
+    all.clear();
+    for (const Talk& t : conversations) if (!skips(t.nick)) all.push_back(t);
     return true;
 }
 
@@ -290,7 +347,7 @@ std::string Chat::since(const std::string& known, unsigned after) {
     out += ",\"messages\":[";
     bool first = true;
     for (const auto& m : messages) {
-        if (m->change <= after) continue;
+        if (m->change <= after || skips(*m)) continue;
         char when[32];
         std::snprintf(when, sizeof when, "%.0f", m->when);
         out += std::string(first ? "" : ",") + "{\"id\":" + std::to_string(m->id) + ",\"k\":" + std::to_string(int(m->kind)) + ",\"n\":" + Json::quote(m->nick) + ",\"t\":" + Json::quote(m->text) +
@@ -309,7 +366,7 @@ std::vector<std::string> Chat::names(const std::string& start, size_t most) {
     std::unordered_set<std::string> used;
     auto take = [&](const std::string& nick) {
         auto person = people.find(nick);
-        if (found.size() >= most || person == people.end() || nick.compare(0, wanted.size(), wanted) || nick == self || person->second == start || !used.insert(nick).second) return;
+        if (found.size() >= most || person == people.end() || nick.compare(0, wanted.size(), wanted) || nick == self || ignored.count(nick) || person->second == start || !used.insert(nick).second) return;
         found.push_back(person->second);
     };
     for (size_t i = messages.size(); i-- > 0 && found.size() < most;) if (messages[i]->kind == Message::Said) take(lower(messages[i]->nick));
@@ -320,7 +377,7 @@ std::vector<std::string> Chat::names(const std::string& start, size_t most) {
 std::string Chat::everyone() {
     std::lock_guard<std::mutex> hold(lock);
     std::string out = "[";
-    for (const auto& person : people) out += (out.size() > 1 ? "," : "") + Json::quote(person.second);
+    for (const auto& person : people) if (!ignored.count(person.first)) out += (out.size() > 1 ? "," : "") + Json::quote(person.second);
     return out + "]";
 }
 
@@ -350,9 +407,11 @@ bool Chat::changed(unsigned& known, View& view) {
     view.failedTo = failedTo;
     view.failedText = failedText;
     view.poll = poll;
-    view.mentions.assign(named.begin(), named.end());
+    view.mentions.clear();
+    for (const auto& m : named) if (!skips(*m)) view.mentions.push_back(m);
     view.mentioned = mentioned;
-    view.messages.assign(messages.begin(), messages.end());
+    view.messages.clear();
+    for (const auto& m : messages) if (!skips(*m)) view.messages.push_back(m);
     view.pinned = pinned;
     view.people = int(people.size());
     view.connected = connected;
@@ -487,7 +546,7 @@ void Chat::event(const std::string& name, const std::string& data) {
         return;
     }
     if (name == "PRIVMSG") {
-        if (past || nick.empty() || text.empty()) return;
+        if (past || nick.empty() || text.empty() || skips(nick)) return;
         Talk& t = talk(nick);
         Whisper w;
         w.text = text;
@@ -527,6 +586,7 @@ void Chat::event(const std::string& name, const std::string& data) {
     std::string by = nick.empty() || nick == "System" ? "" : " by " + nick;
     std::string from = json["user"]["nick"].str(nick.empty() ? "Someone" : nick);
     std::string words = text.empty() ? "" : ": " + text;
+    if (name == "MSG" ? skips(nick) : (name == "DONATION" || name == "SUBSCRIPTION" || name == "GIFTSUB" || name == "MASSGIFT") && skips(from)) return;
     if (name == "MSG") {
         Message m;
         m.nick = nick;

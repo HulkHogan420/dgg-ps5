@@ -25,7 +25,7 @@ int main() {
     check(c.write("hello") == "" && c.take() == Out{R"(MSG {"data":"hello"})"}, "a message goes to chat");
     for (const char* w : {"/w Bob the secret", "/W @Bob the secret", "/whisper  Bob  the secret", "/msg Bob the secret", "/tell Bob the secret"})
         check(c.write(w) == "" && c.take() == Out{R"(PRIVMSG {"nick":"Bob","data":"the secret"})"}, w);
-    for (const char* w : {"/r the secret", "/w", "/w ", "/w Bob", "/w Bob ", "/reply the secret", "/wBob the secret", "/w B\"ob secret", "/w 4UM me", "/ignore Bob"})
+    for (const char* w : {"/r the secret", "/w", "/w ", "/w Bob", "/w Bob ", "/reply the secret", "/wBob the secret", "/w B\"ob secret", "/w 4UM me", "/ignore", "/ignore ", "/ignore Bob now", "/ignore 4um", "/ignore B\"ob", "/unignore Bob"})
         check(c.write(w) != "" && c.take().empty(), w);
     check(c.write("/me waves") == "" && c.take() == Out{R"(MSG {"data":"/me waves"})"}, "/me still works");
     c.write("a \"quoted\" \\ thing"); check(c.take() == Out{R"(MSG {"data":"a \"quoted\" \\ thing"})"}, "quotation marks can't change what is sent");
@@ -49,6 +49,33 @@ int main() {
     see(); check(v.mentions.size() == 2 && v.mentioned == 1, "others saying our name count, we don't");
     c.line(R"(MUTE {"nick":"Bot","data":"bob","duration":60,"timestamp":202})");
     see(); check(v.mentions.back()->text == "<message removed>", "a removed message is removed there too");
+
+    // Ignoring.
+    {
+        Chat c;
+        Chat::View v;
+        std::vector<Talk> talks;
+        std::vector<std::string> names;
+        unsigned n = 0, t = 0, g = 0;
+        auto see = [&] { n = 0; c.changed(n, v); t = 0; c.talks(t, talks); };
+        auto has = [&](const char* words) { see(); for (const auto& m : v.messages) if (m->text.find(words) != std::string::npos) return true; return false; };
+        c.line(R"(NAMES {"users":[{"nick":"4um"},{"nick":"Bob"},{"nick":"Al"}]})"); c.line(R"(ME {"nick":"4um"})");
+        c.line(R"(MSG {"nick":"Bob","data":"old words 4um","timestamp":1})"); c.line(R"(PRIVMSG {"nick":"Bob","data":"old whisper","timestamp":2})");
+        c.line(R"(MSG {"nick":"Al","data":"LUL","timestamp":3})"); c.line(R"(MSG {"nick":"Bob","data":"LUL","timestamp":4})");
+        c.since("", 0); std::string page = c.since("", 0), run = page.substr(8, page.find('"', 8) - 8); see();
+        check(has("old words") && v.mentions.size() == 1 && talks.size() == 1, "before ignoring all is there");
+        check(c.write("/ignore @bOB") == "" && c.take().empty() && has("You're ignoring bOB"), "/ignore isn't sent to chat, but says what it did");
+        check(!has("old words") && v.mentions.empty() && talks.empty() && has("LUL"), "their messages, mentions and whispers go, but not a line shared with others");
+        check(c.since(run, 9999).find("LUL") != std::string::npos && c.since("", 0).find("old words") == std::string::npos, "the phone page starts over without them");
+        unsigned before = v.mentioned; int people = v.people;
+        c.line(R"(MSG {"nick":"BOB","data":"new words 4um","timestamp":5})"); c.line(R"(MSG {"nick":"Bob","data":"LUL","timestamp":6})"); c.line(R"(PRIVMSG {"nick":"Bob","data":"new whisper","timestamp":7})");
+        c.line(R"(DONATION {"user":{"nick":"Bob"},"amount":500,"data":"paid words","timestamp":8})"); c.line(R"(MSG {"nick":"Al","data":"hi there","timestamp":9})");
+        check(!has("new words") && !has("paid words") && has("hi there") && v.mentioned == before && talks.empty() && v.people == people, "nothing new from them, and no alerts");
+        check(c.names("bo", 4).empty() && c.everyone().find("Bob") == std::string::npos && c.whisper("Bob", "x") != "" && c.take().empty(), "they aren't offered, or whispered to by mistake");
+        check(c.ignoring(g, names) && names == Out{"bOB"} && !c.ignoring(g, names), "the list is given once");
+        check(c.ignore("bob", true) != "" && c.ignore("4UM", true) != "" && c.ignore("a b", true) != "", "not twice, not yourself, not nonsense");
+        check(c.write("/unignore bob") == "" && has("old words") && !has("new words") && talks.size() == 1 && c.ignoring(g, names) && names.empty(), "undone, older messages are back");
+    }
 
     // Votes.
     check(c.vote(0) != "" && c.take().empty(), "no poll, no vote");

@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.5-5aaeff?style=flat-square" alt="Version 1.5">
+  <img src="https://img.shields.io/badge/version-1.6-5aaeff?style=flat-square" alt="Version 1.6">
   <img src="https://img.shields.io/badge/PS5-jailbroken-003791?style=flat-square&logo=playstation&logoColor=white" alt="For a jailbroken PS5">
   <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="Written in C++17">
 </p>
@@ -23,7 +23,7 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
 <table>
   <tr>
     <td width="50%" valign="top"><img src="docs/images/streams.webp" alt="A list of streams with how many people from chat are watching each"><br><b>See what chat is watching</b><br>Browse live streams and jump to any on Kick, Twitch, YouTube, linkers.ooo or AngelThump.</td>
-    <td width="50%" valign="top"><img src="docs/images/write.webp" alt="The on-screen keyboard suggesting emotes"><br><b>Write in chat</b><br>The keyboard suggests emotes and names as you type.</td>
+    <td width="50%" valign="top"><img src="docs/images/write.webp" alt="The on-screen keyboard suggesting emotes"><br><b>Write in chat</b><br>The keyboard suggests emotes and names as you type, and there's a searchable list of every emote.</td>
   </tr>
   <tr>
     <td valign="top"><img src="docs/images/vote.webp" alt="A poll with three choices"><br><b>Vote in polls</b><br>Running polls sit at the top of chat, with live results.</td>
@@ -31,7 +31,7 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
   </tr>
   <tr>
     <td valign="top"><img src="docs/images/menu.webp" alt="The menu with replies, mentions, whispers and settings"><br><b>Replies, mentions and whispers</b><br>Everything is one press away in the menu.</td>
-    <td valign="top"><img src="docs/images/settings.webp" alt="Chat settings"><br><b>Make it yours</b><br>Choose chat's side, width and text size, and how emotes move.</td>
+    <td valign="top"><img src="docs/images/settings.webp" alt="Chat settings"><br><b>Make it yours</b><br>Choose chat's side, width and text size, how emotes move, and who to ignore.</td>
   </tr>
 </table>
 
@@ -49,7 +49,7 @@ You can also chat from a phone or laptop on the same Wi-Fi while the stream play
 | **L1** | Menu |
 | **R1** | Write in chat, or log in first |
 | **◀ ▶** | What chat is watching |
-| **▲** | Choose a message, then ✕ to reply or □ to whisper |
+| **▲** | Choose a message, then ✕ to reply, □ to whisper or △ to ignore |
 | **Right stick** | Scroll chat |
 | **○** | Back to the newest message |
 | **Touchpad** | Show the title and buttons while chat is hidden |

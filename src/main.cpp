@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -56,7 +57,7 @@ static std::string grouped(int number) {
 
 // ---- The chat column ------------------------------------------------------------------------
 
-struct Piece { std::string text; Colour colour; bool bold; int x; const Emote* emote = nullptr; };
+struct Piece { std::string text; Colour colour; bool bold; int x; const Emote* emote = nullptr; bool badge = false; };
 using Line = std::vector<Piece>;
 
 /** Tells one pinned message from another. Letters and digits only, so it can be kept like the settings. */
@@ -66,6 +67,15 @@ static std::string pinMark(const Message& m) {
     char out[40];
     std::snprintf(out, sizeof out, "dgghiddenpinv1%016llx", mark);
     return out;
+}
+
+/** The colours of the rainbow, from 0 to 1, as bright as the site has them. */
+static Colour rainbow(double part) {
+    auto one = [&](double shift) {
+        double at = std::fmod(part * 6 + shift, 6);
+        return uint8_t(255 * (0.3 + 0.7 * std::max(0.0, std::min(1.0, std::min(at, 4 - at)))));
+    };
+    return {one(2), one(0), one(4)};
 }
 
 class ChatColumn {
@@ -205,8 +215,10 @@ public:
         if (picked) {
             to.fill(left, to.h - 76, to.w - left, 76, BAR);
             to.fill(left, to.h - 76, to.w - left, 2, RAISED);
-            std::string keys = text.fit(picked->combo > 1 ? "○ Back" : "✕ Reply   □ Whisper   ○ Back", 24, room);
-            text.draw(to, left + (to.w - left - text.width(keys, 24)) / 2, to.h - 56, keys, 24, WHITE);
+            const std::string keys = picked->combo > 1 ? "○ Back" : "✕ Reply   □ Whisper   △ Ignore   ○ Back";
+            int letters = 24;
+            while (letters > 15 && text.width(keys, letters) > room) letters--;
+            text.draw(to, left + (to.w - left - text.width(keys, letters)) / 2, to.h - 56 + (24 - letters) / 2, keys, letters, WHITE);
             return;
         }
         if (scroll > 0) {
@@ -256,7 +268,7 @@ public:
 private:
     static int height(const Line& line, int letters) {
         int most = Text::line(letters);
-        for (const Piece& piece : line) if (piece.emote) most = std::max(most, piece.emote->h + 4);
+        for (const Piece& piece : line) if (piece.emote) most = std::max(most, piece.emote->h + (piece.badge ? 0 : 4));
         return most;
     }
     static int height(const std::vector<Line>& lines, int letters) {
@@ -329,7 +341,26 @@ private:
             add(m.text + " ", WHITE, false, true);
             add("x" + std::to_string(m.combo), GOLD, true);
         } else {
-            add(m.nick + (m.action ? " " : ": "), m.moderator ? GOLD : m.subscriber ? ACCENT : QUIET, true);
+            const NameLook look = emotes.look(m.features);
+            for (const Emote* badge : look.badges) {
+                if (x > 0 && x + badge->w > room) { lines.emplace_back(); x = 0; }
+                lines.back().push_back({"", WHITE, false, x, badge, true});
+                x += badge->w + 5;
+            }
+            const std::string after = m.action ? " " : ": ";
+            const int long_ = text.width(m.nick, size, true);
+            if (look.rainbow && long_ <= room) {
+                if (x > 0 && x + long_ > room) { lines.emplace_back(); x = 0; }
+                const int from = x;
+                for (size_t at = 0; at < m.nick.size();) {
+                    size_t begin = at;
+                    Text::next(m.nick, at);
+                    std::string letter = m.nick.substr(begin, at - begin);
+                    lines.back().push_back({letter, rainbow(double(x - from) / long_), true, x});
+                    x += text.width(letter, size, true);
+                }
+                add(after, WHITE, true);
+            } else add(m.nick + after, look.coloured ? Colour{look.r, look.g, look.b} : m.moderator && !look.known ? GOLD : m.subscriber && (!look.known || m.features.empty()) ? ACCENT : look.known ? WHITE : QUIET, true);
             add(m.text, m.text == "<message removed>" ? QUIET : m.green ? GREEN : WHITE, false, true);
         }
     }
@@ -406,6 +437,33 @@ static bool keep(const std::string& folder, const char* name, const std::string&
         good = std::fclose(f) == 0 && good;
         if (good && recall(folder, name) == value) return true;
         std::remove(place.c_str());
+    }
+    return false;
+}
+
+/** The ignored people, one name on each line. */
+static std::vector<std::string> recallNames(const std::string& folder) {
+    std::vector<std::string> names;
+    for (const std::string& place : places(folder, "ignored")) {
+        std::ifstream in(place);
+        for (std::string line; names.size() < 1000 && std::getline(in, line);) if (Chat::isName(line)) names.push_back(line);
+        if (!names.empty()) break;
+    }
+    return names;
+}
+
+static bool keepNames(const std::string& folder, const std::vector<std::string>& names) {
+    std::string all;
+    for (const std::string& name : names) all += name + "\n";
+    for (const std::string& place : places(folder, "ignored")) {
+        // The old list stays until the new one is whole.
+        const std::string fresh = place + ".new";
+        FILE* f = std::fopen(fresh.c_str(), "w");
+        if (!f) continue;
+        bool good = std::fwrite(all.data(), 1, all.size(), f) == all.size();
+        good = std::fclose(f) == 0 && good;
+        if (good && std::rename(fresh.c_str(), place.c_str()) == 0) return true;
+        std::remove(fresh.c_str());
     }
     return false;
 }
@@ -505,7 +563,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.5 starting");
+    logLine("DGG 1.6 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -567,6 +625,7 @@ int main(int argc, char** argv) {
     STEP("player");
     player.start(assets);
     STEP("chat");
+    for (const std::string& name : recallNames(folder)) chat.ignore(name, true);
     std::string savedKey = recall(folder, "login");
     if (!savedKey.empty()) chat.login(savedKey);
 #ifndef __PROSPERO__
@@ -615,7 +674,7 @@ int main(int argc, char** argv) {
     Uint32 infoUntil = SDL_GetTicks() + 8000, quitUntil = 0, held = 0, tick = 0, report = SDL_GetTicks(), scrolledAt = 0;
     int direction = 0, stick = 0, lean = 0;
     std::shared_ptr<Picture> last;
-    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED } panel = NOTHING;
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED, IGNORED, EMOTES } panel = NOTHING;
     int choice = 0;
     Keyboard keyboard;
     std::string sentLast, notice, me;
@@ -634,6 +693,21 @@ int main(int argc, char** argv) {
     std::shared_ptr<const Poll> poll;
     std::shared_ptr<const Message> pinned;
     long long pollSecond = -1;
+    // Ignoring takes two presses.
+    std::vector<std::string> ignored;
+    std::string sureOf;
+    Uint32 sureUntil = 0;
+    unsigned ignoredKnown = 0;
+    chat.ignoring(ignoredKnown, ignored);
+    // The list of emotes: what is searched for, and where a chosen one goes.
+    Keyboard finder;
+    finder.finding = true;
+    std::vector<const Emote*> grid;
+    std::string gridFor, listFor;
+    bool seeking = false, listFromKeys = false, listMoving = false;
+    unsigned gridEmotes = 0;
+    int gridColumns = 6, gridRows = 6;
+    Uint32 gridDrawn = 0;
     // A small card in the corner.
     struct { std::string title; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
     const Uint32 began = SDL_GetTicks();
@@ -688,6 +762,8 @@ int main(int argc, char** argv) {
         all.push_back({PICKING, "Reply to a message"});
         all.push_back({MENTIONS, "Messages with your name" + fresh(mentionsKnown - mentionsRead)});
         all.push_back({TALKS, "Whispers" + fresh(unsigned(unread()))});
+        all.push_back({EMOTES, "Emotes"});
+        if (!ignored.empty()) all.push_back({IGNORED, "Ignored people   " + std::to_string(ignored.size())});
         all.push_back({SETTINGS, "Chat settings"});
         all.push_back({QUALITY, "Picture quality"});
         all.push_back({PHONE, login == Chat::View::In ? "Chat on my phone or laptop" : "Log in"});
@@ -708,8 +784,70 @@ int main(int argc, char** argv) {
         columnAgain = true;
     };
 
+    auto openEmotes = [&](bool fromKeys) {
+        // A whisper's words must come back to the whisper, and chat's to chat.
+        listFor = fromKeys ? whisperTo : "";
+        listFromKeys = fromKeys;
+        showPanel(EMOTES);
+        finder.words.clear();
+        seeking = false;
+        gridFor = "\x01";
+    };
+    // Back to where the words are, with [name] added if there is one.
+    auto closeEmotes = [&](const std::string& name) {
+        if (name.empty() && !listFromKeys) { showPanel(NOTHING); return; }
+        if (login != Chat::View::In) { showPanel(PHONE); return; }
+        if (listFor.empty()) showPanel(WRITING); else whisper(listFor);
+        if (name.empty()) return;
+        const std::string more = (keyboard.words.empty() || keyboard.words.back() == ' ' ? "" : " ") + name + " ";
+        if (keyboard.words.size() + more.size() > 512) tell("Your message is too long for that emote");
+        else keyboard.write(more);
+    };
+    auto ignoreThem = [&](const std::string& nick) {
+        const Uint32 now = SDL_GetTicks();
+        if (sureOf != nick || now >= sureUntil) {
+            sureOf = nick;
+            sureUntil = now + 5000;
+            tell("Press △ again to ignore " + nick);
+            return;
+        }
+        sureOf.clear();
+        const std::string wrong = chat.ignore(nick, true);
+        showPanel(NOTHING);
+        tell(wrong.empty() ? "You're ignoring " + nick + ". The menu can undo it." : wrong);
+    };
+
     // The buttons while a menu, the keyboard or the phone panel is open.
     auto pressPanel = [&](int button) {
+        if (panel == EMOTES && button != OPTIONS) {
+            if (seeking) switch (button) {
+                case UP: finder.move(0, -1); break;
+                case DOWN: finder.move(0, 1); break;
+                case LEFT: finder.move(-1, 0); break;
+                case RIGHT: finder.move(1, 0); break;
+                case SQUARE: finder.remove(); break;
+                case L1: finder.capital(); break;
+                case CROSS: if (finder.press() == Keyboard::Send) seeking = false; break;
+                case CIRCLE: case TRIANGLE: seeking = false; break;
+            }
+            else {
+                const int count = int(grid.size()), page = gridColumns * gridRows;
+                auto to = [&](int next) { if (next >= 0 && next < count) choice = next; };
+                switch (button) {
+                    case LEFT: to(choice - 1); break;
+                    case RIGHT: to(choice + 1); break;
+                    case UP: to(choice - gridColumns); break;
+                    // The last row may be short.
+                    case DOWN: if (count && choice / gridColumns < (count - 1) / gridColumns) to(std::min(choice + gridColumns, count - 1)); break;
+                    case L1: to(std::max(0, choice - page)); break;
+                    case R1: to(std::min(count - 1, choice + page)); break;
+                    case TRIANGLE: seeking = true; break;
+                    case CROSS: if (choice < count) closeEmotes(grid[size_t(choice)]->name); break;
+                    case CIRCLE: closeEmotes(""); break;
+                }
+            }
+            return;
+        }
         if (button == CIRCLE || button == OPTIONS) {
             showPanel(button == CIRCLE && panel == TALK ? TALKS : button == CIRCLE && panel == WRITING && !whisperTo.empty() && talkWith == whisperTo ? TALK : NOTHING);
             return;
@@ -723,6 +861,7 @@ int main(int argc, char** argv) {
                 case QUALITY: openQuality(); break;
                 case STREAMS: openStreams(); break;
                 case PICKING: openPicking(); break;
+                case EMOTES: openEmotes(false); break;
                 default: showPanel(to);
             }
             return;
@@ -745,6 +884,16 @@ int main(int argc, char** argv) {
             if (button == UP || button == DOWN) { column.pick(button == UP ? -1 : 1); columnAgain = true; }
             else if (button == CROSS && who && who->combo == 1) answer(who->nick);
             else if (button == SQUARE && who && who->combo == 1) { talkWith.clear(); whisper(who->nick); }
+            else if (button == TRIANGLE && who && who->combo == 1) ignoreThem(who->nick);
+            return;
+        }
+        if (panel == IGNORED) {
+            turn(int(ignored.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS && size_t(choice) < ignored.size()) {
+                const std::string nick = ignored[size_t(choice)], wrong = chat.ignore(nick, false);
+                tell(wrong.empty() ? "You're no longer ignoring " + nick : wrong);
+            }
             return;
         }
         if (panel == MENTIONS) {
@@ -772,6 +921,7 @@ int main(int argc, char** argv) {
         }
         if (panel == TALK) {
             if (button == CROSS || button == R1) whisper(talkWith);
+            else if (button == TRIANGLE) ignoreThem(talkWith);
             else if (button == L1) showPanel(NOTHING);
             return;
         }
@@ -832,6 +982,7 @@ int main(int argc, char** argv) {
                             showPanel(NOTHING);
                             break;
                         case Keyboard::UsePhone: showPanel(PHONE); break;
+                        case Keyboard::Emotes: openEmotes(true); break;
                         case Keyboard::LogOut:
                             if (!keyboard.sure) { keyboard.sure = true; break; }
                             keyboard.sure = false;
@@ -899,7 +1050,7 @@ int main(int argc, char** argv) {
                     break;
                 case SDL_JOYBUTTONDOWN:
                     press(event.jbutton.button);
-                    if (event.jbutton.button == UP || event.jbutton.button == DOWN || (panel == WRITING && (event.jbutton.button == LEFT || event.jbutton.button == RIGHT || event.jbutton.button == SQUARE))) { direction = event.jbutton.button; held = now + 350; }
+                    if (event.jbutton.button == UP || event.jbutton.button == DOWN || ((panel == WRITING || panel == EMOTES) && (event.jbutton.button == LEFT || event.jbutton.button == RIGHT || event.jbutton.button == SQUARE))) { direction = event.jbutton.button; held = now + 350; }
                     break;
                 case SDL_JOYBUTTONUP: if (event.jbutton.button == direction) direction = 0; break;
                 case SDL_JOYAXISMOTION:
@@ -916,7 +1067,7 @@ int main(int argc, char** argv) {
             }
         }
         // Held left, right and delete only repeat on the keyboard: elsewhere they'd skip channels.
-        if (direction != UP && direction != DOWN && panel != WRITING) direction = 0;
+        if (direction != UP && direction != DOWN && panel != WRITING && panel != EMOTES) direction = 0;
         if (direction && SDL_TICKS_PASSED(now, held)) { press(direction); held = now + (panel == NOTHING ? 60 : 110); }
         if (stick && chatOn && now - scrolledAt >= 16) {
             column.move(-stick * 30 / 32768);
@@ -991,6 +1142,7 @@ int main(int argc, char** argv) {
                     logLine("Chat didn't accept the login key");
                     tell(key.empty() ? "DGG no longer accepts your saved login key. Press R1 to log in again." : "DGG didn't accept that login key");
                 }
+                if (login != Chat::View::In) { listFor.clear(); listFromKeys = false; }
                 if ((panel == WRITING || panel == TALKS || panel == TALK || panel == MENTIONS) && login != Chat::View::In) showPanel(NOTHING);
             }
             column.update(std::move(freshChat)); again = columnAgain = true; }
@@ -1006,6 +1158,26 @@ int main(int argc, char** argv) {
             whispersKnown = waitingNow;
             again = true;
         }
+        if (chat.ignoring(ignoredKnown, ignored)) {
+            if (!keepNames(folder, ignored)) tell("The ignored people are remembered only until DGG closes");
+            if (panel == IGNORED && ignored.empty()) showPanel(NOTHING);
+            // What they just wrote may still be in the corner.
+            popup.until = 0;
+            popup.message = nullptr;
+            again = true;
+        }
+        if (panel == EMOTES && (finder.words != gridFor || emotes.version() != gridEmotes)) {
+            const bool changed = finder.words != gridFor;
+            const Emote* on = size_t(choice) < grid.size() ? grid[size_t(choice)] : nullptr;
+            gridFor = finder.words;
+            gridEmotes = emotes.version();
+            grid = emotes.with(gridFor);
+            // The chosen one stays chosen if one that can't be shown drops out.
+            auto found = changed ? grid.end() : std::find(grid.begin(), grid.end(), on);
+            choice = changed ? 0 : found != grid.end() ? int(found - grid.begin()) : std::max(0, std::min(choice, int(grid.size()) - 1));
+            again = true;
+        }
+        if (panel == EMOTES && listMoving && now - gridDrawn >= 50) again = true;
         if (popup.until && now >= popup.until) { popup.until = 0; popup.message = nullptr; again = true; }
         if (streams.listVersion() != listDrawn) {
             listDrawn = streams.listVersion();
@@ -1245,7 +1417,75 @@ int main(int argc, char** argv) {
                 column.block(stage, m, left + 20, at + 12, room, 12, 28);
                 text.draw(stage, left + 20, at + one - 34, under, 19, w.state == Whisper::Failed ? LIVE : QUIET);
             }
-            text.draw(stage, x + 36, y + tall - 54, "✕ Write     ○ Back", 24, QUIET);
+            text.draw(stage, x + 36, y + tall - 54, "✕ Write     △ Ignore     ○ Back", 24, QUIET);
+        } else if (panel == IGNORED) {
+            int count = int(ignored.size()), rows = std::min(10, count), wideCard = 820, tall = 158 + rows * 68, x = (wide - wideCard) / 2, y = std::max(16, (H - tall) / 2);
+            choice = std::max(0, std::min(choice, count - 1));
+            int from = std::max(0, std::min(choice - rows / 2, count - rows));
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Ignored people", 34, WHITE, true);
+            std::string many = count > rows ? std::to_string(choice + 1) + " of " + std::to_string(count) : "";
+            text.draw(stage, x + wideCard - 36 - text.width(many, 24), y + 32, many, 24, QUIET);
+            for (int i = from; i < from + rows; i++) {
+                int at = y + 88 + (i - from) * 68;
+                stage.rounded(x + 24, at, wideCard - 48, 60, 14, i == choice ? ACCENT : CARD);
+                text.draw(stage, x + 48, at + 9, text.fit(ignored[size_t(i)], 30, wideCard - 96, true), 30, i == choice ? BACK : WHITE, true);
+            }
+            text.draw(stage, x + 36, y + tall - 52, "✕ Stop ignoring     ○ Close", 24, QUIET);
+        } else if (panel == EMOTES) {
+            gridDrawn = now;
+            listMoving = false;
+            const int wideCard = std::min(wide - 48, 1500), x = (wide - wideCard) / 2, y = 16, end = seeking ? H - Keyboard::HIGH - 12 : H - 16, foot = seeking ? 16 : 104, cellHigh = 100;
+            gridColumns = std::max(1, (wideCard - 48) / 215);
+            const int cellWide = (wideCard - 48) / gridColumns;
+            const int fits = std::max(1, (end - y - 84 - foot) / cellHigh);
+            if (!seeking) gridRows = fits;
+            stage.rounded(x, y, wideCard, end - y, 24, BAR);
+            text.draw(stage, x + 36, y + 22, "Emotes", 34, WHITE, true);
+            std::string many = std::to_string(grid.size()) + (grid.size() == 1 ? " emote" : " emotes") + (finder.words.empty() ? "" : " with \"" + finder.words + "\"");
+            text.draw(stage, x + wideCard - 36 - text.width(many, 24), y + 30, many, 24, QUIET);
+            if (grid.empty()) text.draw(stage, x + 36, y + 100, finder.words.empty() ? "The emotes haven't arrived yet..." : "No emote has that in its name.", 30, QUIET);
+            const int allRows = (int(grid.size()) + gridColumns - 1) / gridColumns, firstRow = std::max(0, std::min(choice / gridColumns - fits / 2, allRows - fits));
+            for (int i = firstRow * gridColumns; i < std::min(int(grid.size()), (firstRow + fits) * gridColumns); i++) {
+                const Emote& e = *grid[size_t(i)];
+                const int cx = x + 24 + i % gridColumns * cellWide, cy = y + 80 + (i / gridColumns - firstRow) * cellHigh;
+                const bool on = i == choice && !seeking;
+                stage.rounded(cx + 4, cy + 4, cellWide - 8, cellHigh - 8, 12, on ? ACCENT : CARD);
+                // The chosen one moves, the rest are still.
+                auto still = emotes.picture(&e, true), whole = on ? emotes.picture(&e) : nullptr;
+                if (auto picture = whole ? whole : still) {
+                    bool moves = false;
+                    const std::vector<uint8_t>& dots = picture->at(now, moves, true);
+                    listMoving |= moves;
+                    // A very wide one is shown smaller.
+                    const int by = (e.w + cellWide - 25) / (cellWide - 24), w = e.w / by, h = e.h / by;
+                    if (by == 1) stage.stamp(dots.data(), cx + (cellWide - w) / 2, cy + 36 - h / 2, w, h, 0, H);
+                    else {
+                        std::vector<uint8_t> small(size_t(w * h * 4));
+                        for (int r = 0; r < h; r++) for (int c = 0; c < w; c++) for (int k = 0; k < 4; k++) {
+                            int sum = 0;
+                            for (int a = 0; a < by; a++) for (int b = 0; b < by; b++) sum += dots[size_t(((r * by + a) * e.w + c * by + b) * 4 + k)];
+                            small[size_t((r * w + c) * 4 + k)] = uint8_t(sum / (by * by));
+                        }
+                        stage.stamp(small.data(), cx + (cellWide - w) / 2, cy + 36 - h / 2, w, h, 0, H);
+                    }
+                }
+                const std::string name = text.fit(e.name, 18, cellWide - 24);
+                text.draw(stage, cx + (cellWide - text.width(name, 18)) / 2, cy + 66, name, 18, on ? BACK : QUIET);
+            }
+            if (!seeking) {
+                if (size_t(choice) < grid.size()) {
+                    const Emote& e = *grid[size_t(choice)];
+                    const std::string needs = e.tier > 0 ? "Only for tier " + std::to_string(e.tier) + " subscribers" : "";
+                    const int room = needs.empty() ? 0 : text.width(needs, 22) + 24;
+                    text.draw(stage, x + 36, end - 94, text.fit(e.name, 26, wideCard - 72 - room, true), 26, WHITE, true);
+                    text.draw(stage, x + wideCard - 36 - text.width(needs, 22), end - 91, needs, 22, GOLD);
+                }
+                text.draw(stage, x + 36, end - 50, "✕ Use it     △ Search     L1 R1 Page     ○ Close", 24, QUIET);
+            } else {
+                const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
+                finder.draw(stage, text, 0, H - Keyboard::HIGH, wide, "Search the emotes", false, colours);
+            }
         } else if (panel == SETTINGS) {
             const char* names[5] = {"Chat is on the", "Chat width", "Text size", "Emotes move", "Pop-ups"};
             const char* moves[] = {"For a moment", "All the time"};

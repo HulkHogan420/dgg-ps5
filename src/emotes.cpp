@@ -74,6 +74,7 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
         const Json& image = item["image"].list[0];
         Emote e;
         e.name = item["prefix"].str();
+        e.tier = int(item["minimumSubTier"].num());
         e.url = image["url"].str();
         int full = int(image["width"].num());
         e.height = int(image["height"].num());
@@ -104,6 +105,38 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
         e.w = std::max(1, int(std::lround(e.width * scale)));
         e.h = std::max(1, int(std::lround(e.height * scale)));
         out.push_back(e);
+    }
+    return out;
+}
+
+std::vector<Flair> Emotes::readFlairs(const std::string& json) {
+    Json all = Json::parse(json);
+    std::stable_sort(all.list.begin(), all.list.end(), [](const Json& a, const Json& b) { return a["priority"].num() < b["priority"].num(); });
+    std::vector<Flair> out;
+    for (const Json& item : all.list) {
+        Flair f;
+        f.name = item["name"].str();
+        if (f.name.empty()) continue;
+        unsigned r, g, b;
+        const std::string colour = item["color"].str();
+        if (colour.size() == 7 && std::sscanf(colour.c_str(), "#%2x%2x%2x", &r, &g, &b) == 3) { f.coloured = true; f.r = uint8_t(r); f.g = uint8_t(g); f.b = uint8_t(b); }
+        f.rainbow = item["rainbowColor"].yes();
+        if (!item["hidden"].yes() && !item["image"].list.empty()) {
+            const Json& image = item["image"].list[0];
+            Emote& e = f.badge;
+            e.width = int(image["width"].num());
+            e.height = int(image["height"].num());
+            const std::string url = image["url"].str();
+            if (url.compare(0, 23, "https://cdn.destiny.gg/") == 0 && e.width > 0 && e.height > 0 && e.width <= 256 && e.height <= 256) {
+                // No emote or word in chat can have this name.
+                e.name = "\x01" + f.name;
+                e.url = url;
+                double scale = std::min({1.3, 28.0 / e.height, 40.0 / e.width});
+                e.w = std::max(1, int(std::lround(e.width * scale)));
+                e.h = std::max(1, int(std::lround(e.height * scale)));
+            }
+        }
+        if (f.coloured || f.rainbow || !f.badge.url.empty()) out.push_back(f);
     }
     return out;
 }
@@ -427,15 +460,10 @@ void Emotes::stop() {
 }
 
 bool Emotes::load() {
-    std::string json, css, flairs, names, colours;
+    std::string json, css, names;
     if (!httpGet("https://cdn.destiny.gg/emotes/emotes.json", json) || !httpGet("https://cdn.destiny.gg/emotes/emotes.css", css)) return false;
     std::vector<Emote> list = read(json, css);
     if (list.empty()) return false;
-    if (httpGet("https://cdn.destiny.gg/flairs/flairs.json", flairs)) {
-        Json read = Json::parse(flairs);
-        std::stable_sort(read.list.begin(), read.list.end(), [](const Json& a, const Json& b) { return a["priority"].num() < b["priority"].num(); });
-        for (const Json& f : read.list) if (f["color"].str().size() == 7) colours += (colours.empty() ? "[" : ",[") + Json::quote(f["name"].str()) + "," + Json::quote(f["color"].str()) + "]";
-    }
     std::lock_guard<std::mutex> hold(lock);
     order.clear();
     for (const Emote& e : list) {
@@ -443,14 +471,56 @@ bool Emotes::load() {
         all[e.name].emote = e;
         order.push_back(e.name);
     }
-    forPage = "{\"emotes\":[" + names + "],\"colours\":[" + colours + "]}";
-    logLine("%d emotes", int(all.size()));
+    forPage = "{\"emotes\":[" + names + "]}";
+    logLine("%d emotes", int(order.size()));
     news++;
     return true;
 }
 
+bool Emotes::loadFlairs() {
+    std::string json;
+    if (!httpGet("https://cdn.destiny.gg/flairs/flairs.json", json)) return false;
+    std::vector<Flair> list = readFlairs(json);
+    if (list.empty()) return false;
+    std::lock_guard<std::mutex> hold(lock);
+    flairs = std::move(list);
+    for (const Flair& f : flairs) if (!f.badge.url.empty()) all[f.badge.name].emote = f.badge;
+    logLine("%d flairs", int(flairs.size()));
+    news++;
+    return true;
+}
+
+NameLook Emotes::look(const std::vector<std::string>& features) {
+    std::lock_guard<std::mutex> hold(lock);
+    NameLook out;
+    out.known = !flairs.empty();
+    if (features.empty()) return out;
+    for (const Flair& f : flairs) {
+        if (std::find(features.begin(), features.end(), f.name) == features.end()) continue;
+        if (!f.badge.url.empty() && out.badges.size() < 8) out.badges.push_back(&f.badge);
+        // The most important one that has a colour gives it.
+        if (!out.coloured && !out.rainbow && (f.coloured || f.rainbow)) { out.coloured = f.coloured; out.rainbow = f.rainbow; out.r = f.r; out.g = f.g; out.b = f.b; }
+    }
+    return out;
+}
+
+std::vector<const Emote*> Emotes::with(const std::string& part) {
+    auto small = [](std::string s) { for (char& c : s) c = char(std::tolower((unsigned char)c)); return s; };
+    const std::string wanted = small(part);
+    std::vector<const Emote*> first, later;
+    std::lock_guard<std::mutex> hold(lock);
+    for (const std::string& name : order) {
+        const Entry& entry = all[name];
+        const size_t at = small(name).find(wanted);
+        if (entry.state != Broken && at != std::string::npos) (at ? later : first).push_back(&entry.emote);
+    }
+    first.insert(first.end(), later.begin(), later.end());
+    return first;
+}
+
 void Emotes::work(bool first) {
     while (first && !stopping && !load()) rest(20000, stopping);
+    while (first && !stopping && !loadFlairs()) rest(20000, stopping);
     while (!stopping) {
         Entry* next = nullptr;
         bool still;
@@ -460,7 +530,7 @@ void Emotes::work(bool first) {
             if (stopping) return;
             next = asked.front();
             asked.pop_front();
-            still = held > MOST;
+            still = next->still || held > MOST;
         }
         std::string file;
         std::shared_ptr<EmotePicture> made;
@@ -471,7 +541,7 @@ void Emotes::work(bool first) {
         }
         if (got) made = open(next->emote, file, still);
         if (stopping) return;
-        if (!made) logLine("Can't show the emote %s", next->emote.name.c_str());
+        if (!made) logLine("Can't show the %s %s", next->emote.name[0] == 1 ? "badge" : "emote", next->emote.name.c_str() + (next->emote.name[0] == 1));
         std::lock_guard<std::mutex> hold(lock);
         if (made) held += made->frames.size() * made->frames[0].size();
         next->picture = made;
@@ -481,6 +551,7 @@ void Emotes::work(bool first) {
 }
 
 const Emote* Emotes::find(const std::string& word) {
+    if (word.empty() || word[0] == 1) return nullptr;
     std::lock_guard<std::mutex> hold(lock);
     auto found = all.find(word);
     return found == all.end() || found->second.state == Broken ? nullptr : &found->second.emote;
@@ -507,12 +578,15 @@ std::vector<std::string> Emotes::startingWith(const std::string& start, size_t m
     return found;
 }
 
-std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote) {
+std::shared_ptr<const EmotePicture> Emotes::picture(const Emote* emote, bool still) {
     std::lock_guard<std::mutex> hold(lock);
-    Entry& entry = all[emote->name];
+    Entry& entry = (still ? stills : all)[emote->name];
     if (entry.state == Idle) {
         entry.state = Asked;
-        asked.push_back(&entry);
+        entry.still = still;
+        if (still) entry.emote = *emote;
+        // Chat doesn't wait for the list of emotes.
+        if (still) asked.push_back(&entry); else asked.push_front(&entry);
         turned.notify_one();
     }
     return entry.picture;

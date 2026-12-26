@@ -2,7 +2,7 @@
 #pragma once
 
 static const char PAGE_HTML[] = R"PAGE(<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,interactive-widget=resizes-content"><title>DGG chat</title>
-<link rel=stylesheet href=https://cdn.destiny.gg/emotes/emotes.css referrerpolicy=no-referrer><link rel=stylesheet href=/app.css>
+<link rel=stylesheet href=https://cdn.destiny.gg/emotes/emotes.css referrerpolicy=no-referrer><link rel=stylesheet href=/app.css><link rel=stylesheet href=https://cdn.destiny.gg/flairs/flairs.css referrerpolicy=no-referrer>
 <div id=pair hidden><h1>DGG on PS5</h1><p>On the TV, press R1 (and choose "Chat on my phone or laptop" if the keyboard opens). Then type the code it shows.</p><form id=pairform><input id=code inputmode=numeric autocomplete=off maxlength=7 placeholder=Code><button>Continue</button></form><p id=pairnote class=note></p></div>
 <div id=app hidden><header><b>Chat</b><span id=people></span></header><div id=pinned hidden></div><main id=list></main>
 <footer><button id=newest hidden>New messages</button><p id=note class=note hidden></p><div id=ideas></div><div id=picker hidden></div>
@@ -18,7 +18,7 @@ header{display:flex;justify-content:space-between;padding:12px 16px;border-botto
 #pinned{margin:8px 12px 0;padding:8px 12px;border-radius:12px;background:#222836;max-height:25vh;overflow:auto}#pinned:before{content:"PINNED";display:block;font-size:11px;font-weight:700;color:#f2c14e}
 main{flex:1;overflow-y:auto;padding:8px 16px;overflow-wrap:anywhere}
 .m{padding:3px 0}.m.me{background:#1b2a3d;margin:0 -16px;padding:3px 16px;box-shadow:inset 4px 0 #5cb0ff}.m time{color:#5d6679;font-size:12px;margin-right:6px}
-.m .n{font-weight:700;color:#98a2b6;cursor:pointer}.m .sub{color:#5cb0ff}.m .mod{color:#f2c14e}.green{color:#8bc34a}.quiet{color:#98a2b6}
+.m .n{font-weight:700;color:#dcdcdc;cursor:pointer;position:relative}.marks{display:inline-flex;vertical-align:middle}.flair{background-repeat:no-repeat;margin-right:4px}.m .sub{color:#5cb0ff}.m .mod{color:#f2c14e}.green{color:#8bc34a}.quiet{color:#98a2b6}
 .special{background:#222836;border-left:4px solid #f2c14e;border-radius:6px;padding:6px 10px;margin:4px 0;font-weight:600}.x{color:#f2c14e;font-weight:700}
 .emote{position:relative;display:inline-block;background-repeat:no-repeat;vertical-align:middle;overflow:hidden;font-size:0}
 a{color:#5cb0ff}footer{position:relative;padding:8px 12px calc(8px + env(safe-area-inset-bottom));border-top:1px solid #222836}
@@ -33,7 +33,7 @@ form{display:flex;gap:8px}#login,#pairform{flex-direction:column}#login p{margin
 
 static const char PAGE_JS[] = R"PAGE('use strict';
 const $ = id => document.getElementById(id), list = $('list');
-let run = '', rev = 0, me = '', emotes = new Set(), colours = [], rows = new Map(), nicks = new Map(), sent = '', timer = 0, stick = true, busy = false, assets = false, shownFor = '', here = new Map(), asked = 0;
+let run = '', rev = 0, me = '', emotes = new Set(), rows = new Map(), nicks = new Map(), sent = '', timer = 0, stick = true, busy = false, assets = false, shownFor = '', here = new Map(), asked = 0;
 const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const post = (to, values) => fetch(to, {method: 'POST', headers: {'X-DGG': '1', 'Content-Type': 'application/x-www-form-urlencoded'}, body: new URLSearchParams(values)});
 const emote = name => { const e = make('span', '', name); e.classList.add('emote', name); e.title = name; return e; };
@@ -53,10 +53,11 @@ function draw(m) {
     if (m.w) row.append(make('time', '', new Date(m.w).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})));
     if (shownFor && m.n !== shownFor && m.t.toLowerCase().split(/[^a-z0-9_]+/).includes(shownFor.toLowerCase())) row.classList.add('me');
     if (m.c > 1) { words(row, m.t + ' '); row.append(make('span', 'x', 'x' + m.c)); return row; }
-    const name = make('span', 'n' + (m.m ? ' mod' : m.s ? ' sub' : ''), m.n), own = colours.find(c => m.f.includes(c[0]));
-    if (own) name.style.color = own[1];
+    const name = make('span', 'n' + (m.m ? ' mod' : m.s ? ' sub' : ''), m.n), marks = make('span', 'marks');
+    // The site's own styles give the colours and badges.
+    for (const f of m.f) if (/^[a-z0-9_]+$/i.test(f)) { marks.append(make('i', 'flair ' + f)); name.classList.add('user', f); }
     name.onclick = () => insert(m.n + ' ', true);
-    row.append(name, m.a ? ' ' : ': ');
+    row.append(marks, name, m.a ? ' ' : ': ');
     const body = make('span', m.t === '<message removed>' ? 'quiet' : m.g ? 'green' : '');
     words(body, m.t); row.append(body);
     nicks.delete(m.n); nicks.set(m.n, 1);
@@ -111,7 +112,7 @@ async function loadAssets() {
     try {
         const d = await (await fetch('/emotes')).json();
         if (!d.emotes.length) return false;
-        emotes = new Set(d.emotes); colours = d.colours; assets = true;
+        emotes = new Set(d.emotes); assets = true;
         rev = 0; run = '';
         return true;
     } catch (e) { return false; }

@@ -1,4 +1,5 @@
 // Opens every DGG emote, checks odd files don't break it, and draws them all on one sheet.
+#include <SDL2/SDL.h>
 #include <chrono>
 #include <cstdio>
 #include <cstring>
@@ -90,6 +91,21 @@ int main(int, char** argv) {
         }
         check(good, std::string("opens ") + type);
         for (size_t cut = 0; cut < file.size(); cut += file.size() / 12 + 1) { Emotes::open(e, file.substr(0, cut), false); std::string odd = file; for (size_t i = cut; i < odd.size(); i += 37) odd[i] ^= char(0x5A); Emotes::open(e, odd, false); }
+    }
+    // Names: the site's rules for colours and badges.
+    {
+        auto flairs = Emotes::readFlairs(R"([{"name":"low","priority":50,"color":"#010203","hidden":false,"image":[{"url":"https://cdn.destiny.gg/a.png","width":18,"height":18}]},{"name":"top","priority":1,"color":"#FF0010","hidden":true,"image":[{"url":"https://cdn.destiny.gg/b.png","width":18,"height":18}]},
+            {"name":"plain","priority":2,"color":null,"hidden":false,"image":[{"url":"https://cdn.destiny.gg/c.png","width":18,"height":18}]},{"name":"away","priority":3,"color":"red","image":[{"url":"https://example.com/x.png","width":18,"height":18}]},{"name":"huge","priority":3,"image":[{"url":"https://cdn.destiny.gg/x.png","width":99999,"height":1}]},7,{}])");
+        check(flairs.size() == 3 && flairs[0].name == "top" && flairs[0].r == 255 && flairs[0].badge.url.empty() && flairs[1].name == "plain" && !flairs[1].coloured && flairs[2].badge.w > 0, "reads badges, and leaves out odd ones");
+        check(Emotes::readFlairs("nonsense").empty() && Emotes::readFlairs("").empty(), "a broken list gives none");
+        NameLook look;
+        for (int i = 0; i < 100 && !look.known; i++) { SDL_Delay(100); look = emotes.look({"subscriber", "flair13", "flair32"}); }
+        check(look.known && look.coloured && look.badges.size() == 1 && !emotes.find(look.badges[0]->name), "a subscriber has a colour and a badge, which nobody can write in chat");
+        check(emotes.look({"flair42", "flair33"}).rainbow && emotes.look({}).badges.empty() && !emotes.look({"nothing"}).coloured, "tier 5 is a rainbow, others are plain");
+        std::shared_ptr<const EmotePicture> small;
+        auto some = emotes.with("LARM");
+        for (int i = 0; i < 100 && !some.empty() && !small; i++) { SDL_Delay(100); small = emotes.picture(some[0], true); }
+        check(some.size() && some[0]->name == "ALARMA" && small && small->frames.size() == 1 && emotes.with("").size() > 100 && emotes.with("no such emote").empty(), "searching, with still pictures");
     }
     // AVIF keeps its frames and its see-through part in places of their own.
     int broken = 0;
