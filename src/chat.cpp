@@ -1,4 +1,7 @@
 #include "chat.h"
+extern "C" {
+#include <libavutil/md5.h>
+}
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -187,7 +190,70 @@ bool Chat::skips(const std::string& nick) const {
 }
 
 /** One line for several people stays, as it isn't only theirs. */
-bool Chat::skips(const Message& message) const { return message.kind == Message::Said && message.combo == 1 && skips(message.nick); }
+bool Chat::skips(const Message& message) const {
+    if (message.kind != Message::Said || message.combo > 1) return false;
+    if (skips(message.nick)) return true;
+    return lower(message.nick) != lower(self) && ((noNsfw && marked(message.text, "nsfw")) || (noNsfl && marked(message.text, "nsfl")));
+}
+
+void Chat::filter(bool nsfw, bool nsfl) {
+    std::lock_guard<std::mutex> hold(lock);
+    if (noNsfw == nsfw && noNsfl == nsfl) return;
+    noNsfw = nsfw;
+    noNsfl = nsfl;
+    version++;
+}
+
+std::string Chat::starred(const std::string& text) {
+    // The same words the site hides when you ask it to.
+    static const char* const words[] = {"fuck", "shit", "cunt", "whore", "bitch", "faggot", "fag", "nigger", "nigga", "gusano", "cracker", "rape"};
+    const std::string small = lower(text);
+    std::string stars = text;
+    for (const char* word : words) {
+        const size_t size = std::char_traits<char>::length(word);
+        for (size_t at = small.find(word); at != std::string::npos; at = small.find(word, at + size)) stars.replace(at, size, size, '*');
+    }
+    return stars;
+}
+
+/** The site's groups, in its order. Someone belongs to the first one that fits, but a bot is always a bot. */
+static const struct { const char* name; const char* features[2]; } GROUPS[] = {
+    {"Admins", {"admin", ""}}, {"Moderators", {"moderator", ""}}, {"Broadcasters", {"flair12", ""}}, {"VIPs", {"vip", ""}}, {"Trusted", {"flair4", ""}},
+    {"Contributors", {"flair5", "flair16"}}, {"Tier 5 subscribers", {"flair42", ""}}, {"Tier 4 subscribers", {"flair8", ""}}, {"Tier 3 subscribers", {"flair3", ""}},
+    {"Tier 2 subscribers", {"flair1", ""}}, {"Tier 1 subscribers", {"flair13", ""}}, {"Everyone else", {"", ""}}, {"Bots", {"bot", "flair11"}}};
+static const int BOTS = int(sizeof GROUPS / sizeof *GROUPS) - 1;
+
+const char* Chat::groupName(int group) { return GROUPS[std::max(0, std::min(group, BOTS))].name; }
+
+static int groupOf(const std::vector<std::string>& features) {
+    auto fits = [&](int group) { return std::any_of(features.begin(), features.end(), [&](const std::string& f) { return !f.empty() && (f == GROUPS[group].features[0] || f == GROUPS[group].features[1]); }); };
+    if (fits(BOTS)) return BOTS;
+    for (int i = 0; i < BOTS - 1; i++) if (fits(i)) return i;
+    return BOTS - 1;
+}
+
+std::vector<Present> Chat::everyone(const std::string& part) {
+    std::lock_guard<std::mutex> hold(lock);
+    const std::string wanted = lower(part);
+    std::vector<Present> all;
+    for (const auto& one : people) if (one.first.find(wanted) != std::string::npos) all.push_back(one.second);
+    std::stable_sort(all.begin(), all.end(), [](const Present& a, const Present& b) { return a.group < b.group; });
+    return all;
+}
+
+/** Shows the spotlights on the messages they belong to. Call while holding the lock. */
+void Chat::spotlit() {
+    for (auto& old : messages) {
+        auto found = old->key.empty() ? spotlights.end() : spotlights.find(old->key);
+        const std::string by = found == spotlights.end() ? "" : found->second;
+        if (by == old->spotlight) continue;
+        Message now = *old;
+        now.spotlight = by;
+        auto fresh = std::make_shared<Message>(now);
+        for (auto& m : named) if (m->id == old->id) m = fresh;
+        old = fresh;
+    }
+}
 
 std::string Chat::whisper(const std::string& nick, const std::string& text) {
     std::lock_guard<std::mutex> hold(lock);
@@ -348,8 +414,8 @@ std::vector<std::string> Chat::names(const std::string& start, size_t most) {
     std::unordered_set<std::string> used;
     auto take = [&](const std::string& nick) {
         auto person = people.find(nick);
-        if (found.size() >= most || person == people.end() || nick.compare(0, wanted.size(), wanted) || nick == self || ignored.count(nick) || person->second == start || !used.insert(nick).second) return;
-        found.push_back(person->second);
+        if (found.size() >= most || person == people.end() || nick.compare(0, wanted.size(), wanted) || nick == self || ignored.count(nick) || person->second.nick == start || !used.insert(nick).second) return;
+        found.push_back(person->second.nick);
     };
     for (size_t i = messages.size(); i-- > 0 && found.size() < most;) if (messages[i]->kind == Message::Said) take(lower(messages[i]->nick));
     for (auto at = people.lower_bound(wanted); at != people.end() && found.size() < most && !at->first.compare(0, wanted.size(), wanted); ++at) take(at->first);
@@ -432,6 +498,7 @@ void Chat::hide(const std::string& nick) {
         if (old->kind != Message::Said || lower(old->nick) != lower(nick)) continue;
         Message gone = *old;
         gone.text = "<message removed>";
+        gone.spotlight.clear();
         gone.green = gone.action = false;
         gone.combo = 1;
         gone.change = ++lastChange;
@@ -484,20 +551,39 @@ void Chat::event(const std::string& name, const std::string& data) {
         refuse(found != known.end() ? found->second : "Chat said no: " + why.substr(0, 60));
         return;
     }
-    auto arrives = [&](const std::string& nick) { if (!nick.empty()) people[lower(nick)] = nick; };
+    auto arrives = [&](const Json& user) {
+        Present one;
+        one.nick = user["nick"].str();
+        if (one.nick.empty()) return;
+        for (const Json& f : user["features"].list) if (one.features.size() < 40) one.features.push_back(f.str());
+        one.group = groupOf(one.features);
+        if (const Json& on = user["watching"]; on.kind == Json::Object) one.watching = on["platform"].str() + "/" + on["id"].str();
+        people[lower(one.nick)] = std::move(one);
+    };
     if (name == "NAMES") {
         people.clear();
-        for (const Json& user : json["users"].list) arrives(user["nick"].str());
+        for (const Json& user : json["users"].list) arrives(user);
         connected = true;
         return;
     }
-    if (name == "JOIN" || name == "QUIT") {
-        std::string nick = json["nick"].str();
-        if (name == "JOIN") arrives(nick); else people.erase(lower(nick));
+    if (name == "JOIN") { arrives(json); return; }
+    if (name == "QUIT") { people.erase(lower(json["nick"].str())); return; }
+    if (name == "UPDATEUSER") { if (people.count(lower(json["nick"].str()))) arrives(json); return; }
+    if (name == "SPOTLIGHTS") {
+        spotlights.clear();
+        for (const Json& one : json.list) if (spotlights.size() < 500) spotlights[one["key"].str()] = one["spotlightedBy"].str("a moderator");
+        spotlit();
+        return;
+    }
+    if (name == "SPOTLIGHT" || name == "UNSPOTLIGHT") {
+        const std::string key = json["key"].str();
+        if (name == "UNSPOTLIGHT") spotlights.erase(key);
+        else if (!key.empty() && spotlights.size() < 500) spotlights[key] = json["spotlightedBy"].str("a moderator");
+        spotlit();
         return;
     }
     if (name == "USERSDELTA") {
-        for (const Json& user : json["added"].list) arrives(user["nick"].str());
+        for (const char* list : {"users", "added"}) for (const Json& user : json[list].list) arrives(user);
         for (const Json& user : json["removed"].list) people.erase(lower(user["nick"].str()));
         return;
     }
@@ -567,6 +653,14 @@ void Chat::event(const std::string& name, const std::string& data) {
         m.nick = nick;
         m.action = text.compare(0, 4, "/me ") == 0;
         m.text = m.action ? text.substr(4) : text;
+        // The site names a message by its time, who wrote it and what it says.
+        char whose[32];
+        std::snprintf(whose, sizeof whose, "%.0f", json["id"].num());
+        const std::string whole = std::string(when) + whose + text;
+        uint8_t sum[16];
+        av_md5_sum(sum, reinterpret_cast<const uint8_t*>(whole.data()), whole.size());
+        for (uint8_t part : sum) { char two[3]; std::snprintf(two, sizeof two, "%02x", part); m.key += two; }
+        if (auto found = spotlights.find(m.key); found != spotlights.end()) m.spotlight = found->second;
         const Json& features = json["features"];
         for (const Json& f : features.list) if (m.features.size() < 40) m.features.push_back(f.str());
         m.subscriber = json["subscription"]["tier"].num() > 0 || contains(features, "subscriber");
@@ -589,6 +683,9 @@ void Chat::event(const std::string& name, const std::string& data) {
         notice(std::string("Subscriber only mode ") + (text == "on" ? "enabled" : "disabled") + by + ".");
     } else if (name == "BROADCAST") {
         notice(text, Message::Special);
+    } else if (name == "XPOST") {
+        const std::string link = json["url"].str();
+        notice("@" + json["handle"].str("destiny") + " posted on X: " + json["text"].str() + (link.empty() ? "" : " " + link), Message::Special);
     } else if (name == "DONATION") {
         char amount[32];
         std::snprintf(amount, sizeof amount, "$%.2f", json["amount"].num() / 100);

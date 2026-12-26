@@ -14,6 +14,7 @@
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include "chat.h"
 #include "emotes.h"
 #include "json.h"
@@ -48,6 +49,11 @@ extern "C" int sceSystemServiceLoadExec(const char*, const char**);
 static const int W = 1920, H = 1080, MOST_SIDE = 576;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
     QUIET{0x98, 0xA2, 0xB6}, ACCENT{0x5C, 0xB0, 0xFF}, LIVE{0xE5, 0x38, 0x3B}, MINE{0x1B, 0x2A, 0x3D}, GREEN{0x8B, 0xC3, 0x4A}, GOLD{0xF2, 0xC1, 0x4E};
+
+static std::string small(std::string s) {
+    for (char& c : s) if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    return s;
+}
 
 static std::string grouped(int number) {
     std::string s = std::to_string(number);
@@ -89,6 +95,17 @@ public:
     bool always = false;
     /** The pinned message that isn't shown, as pinMark gives it. */
     std::string hidden;
+    /** Whether rude words are shown as stars. */
+    bool censor = false;
+    /** Words that make a message stand out, and people, in small letters. */
+    std::vector<std::string> words;
+    std::unordered_set<std::string> people;
+    /** Whether a message stands out: it has our name or one of those words, or is by one of those people. */
+    bool lit(const Message& m) const {
+        if (m.kind != Message::Said || m.nick == me) return false;
+        if (Chat::mentions(m.text, me) || (m.combo == 1 && people.count(small(m.nick)))) return true;
+        return std::any_of(words.begin(), words.end(), [&](const std::string& word) { return Chat::mentions(m.text, word); });
+    }
     /** The running poll, shown instead of the pinned message. */
     std::shared_ptr<const Poll> poll;
 
@@ -153,7 +170,7 @@ public:
         text.draw(to, left + pad, 24, "Chat", 30, WHITE, true);
         std::string people = latest.connected ? grouped(latest.people) + " people" : "Connecting...";
         text.draw(to, to.w - pad - text.width(people, 23), 30, people, 23, QUIET);
-        int top = 80, bottom = to.h - (picked ? 92 : 24);
+        int top = 80, bottom = to.h - (picked ? 124 : 24);
         to.fill(left, top - 2, to.w - left, 2, RAISED);
         if (poll) top += pollCard(to, left + 12, top + 12, to.w - left - 24) + 20;
         else if (latest.pinned && pinMark(*latest.pinned) != hidden) {
@@ -184,7 +201,8 @@ public:
             lines.clear();
             const Message& message = *view.messages[i];
             lay(message, size, message.kind == Message::Special ? room - 16 : room, lines);
-            int tall = height(lines, size);
+            const int label = message.spotlight.empty() ? 0 : 26;
+            int tall = height(lines, size) + label;
             y -= tall;
             int x = left + pad;
             if (message.kind == Message::Special) {
@@ -196,14 +214,18 @@ public:
                 pickTall = tall;
                 int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
                 if (b > a) { to.fill(left, a, to.w - left, b - a, RAISED); to.fill(left, a, 5, b - a, WHITE); }
-            } else if (message.kind == Message::Said && message.nick != me && Chat::mentions(message.text, me)) {
+            } else if (label) {
+                int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
+                if (b > a) { to.fill(left, a, to.w - left, b - a, RAISED); to.fill(left, a, 5, b - a, GOLD); }
+            } else if (lit(message)) {
                 int a = std::max(top, y - 4), b = std::min(bottom, y + tall + 4);
                 if (b > a) { to.fill(left, a, to.w - left, b - a, MINE); to.fill(left, a, 5, b - a, ACCENT); }
             }
             // Emotes play from when the message came, and again when it changes.
             auto& seen = since[message.id];
             if (seen.first != message.change) seen = {message.change, now};
-            int at = y;
+            int at = y + label;
+            if (label) text.draw(to, x, y - 2, text.fit("Spotlighted by " + message.spotlight, 18, room, true), 18, GOLD, true, top, bottom);
             // The chosen message's emotes play from the start, for as long as it's chosen.
             const bool chosen = picked && message.id == picked->id;
             for (const Line& line : lines) { put(to, x, at, line, size, top, bottom, now - (chosen ? pickedAt : seen.second), chosen || always); at += height(line, size); }
@@ -218,12 +240,15 @@ public:
             if (pickTall && next != scroll) { scroll = next; draw(to, left); return; }
         }
         if (picked) {
-            to.fill(left, to.h - 76, to.w - left, 76, BAR);
-            to.fill(left, to.h - 76, to.w - left, 2, RAISED);
-            const std::string keys = picked->combo > 1 ? "○ Back" : "✕ Reply   □ Whisper   △ Ignore   ○ Back";
-            int letters = 24;
-            while (letters > 15 && text.width(keys, letters) > room) letters--;
-            text.draw(to, left + (to.w - left - text.width(keys, letters)) / 2, to.h - 56 + (24 - letters) / 2, keys, letters, WHITE);
+            to.fill(left, to.h - 108, to.w - left, 108, BAR);
+            to.fill(left, to.h - 108, to.w - left, 2, RAISED);
+            const bool one = picked->combo == 1;
+            const std::string keys[2] = {one ? "✕ Reply   □ Whisper   △ Ignore" : "", one ? (this->people.count(small(picked->nick)) ? "R1 Stop highlighting   ○ Back" : "R1 Highlight   ○ Back") : "○ Back"};
+            for (int i = 0; i < 2; i++) {
+                int letters = 24;
+                while (letters > 15 && text.width(keys[i], letters) > room) letters--;
+                text.draw(to, left + (to.w - left - text.width(keys[i], letters)) / 2, to.h - 94 + i * 42 + (24 - letters) / 2, keys[i], letters, WHITE);
+            }
             return;
         }
         if (scroll > 0) {
@@ -310,6 +335,7 @@ private:
                     x += emote->w + text.width(" ", size);
                     continue;
                 }
+                if (censor && pictures) word = Chat::starred(word);
                 int wide = text.width(space ? word.substr(0, word.size() - 1) : word, size, bold);
                 if (x > 0 && x + wide > room) { lines.emplace_back(); x = 0; }
                 // A word longer than a whole line, such as a link.
@@ -446,21 +472,22 @@ static bool keep(const std::string& folder, const char* name, const std::string&
     return false;
 }
 
-/** The ignored people, one name on each line. */
-static std::vector<std::string> recallNames(const std::string& folder) {
-    std::vector<std::string> names;
-    for (const std::string& place : places(folder, "ignored")) {
+/** A list of ours, one on each line: "ignored" and "people" with names, "words", and "favorites" with emotes. */
+static std::vector<std::string> recallList(const std::string& folder, const char* list) {
+    const bool names = !std::strcmp(list, "ignored") || !std::strcmp(list, "people");
+    std::vector<std::string> found;
+    for (const std::string& place : places(folder, list)) {
         std::ifstream in(place);
-        for (std::string line; names.size() < 1000 && std::getline(in, line);) if (Chat::isName(line)) names.push_back(line);
-        if (!names.empty()) break;
+        for (std::string line; found.size() < 1000 && std::getline(in, line);) if (names ? Chat::isName(line) : !line.empty() && line.size() <= 100) found.push_back(line);
+        if (!found.empty()) break;
     }
-    return names;
+    return found;
 }
 
-static bool keepNames(const std::string& folder, const std::vector<std::string>& names) {
+static bool keepList(const std::string& folder, const char* list, const std::vector<std::string>& names) {
     std::string all;
     for (const std::string& name : names) all += name + "\n";
-    for (const std::string& place : places(folder, "ignored")) {
+    for (const std::string& place : places(folder, list)) {
         // The old list stays until the new one is whole.
         const std::string fresh = place + ".new";
         FILE* f = std::fopen(fresh.c_str(), "w");
@@ -475,17 +502,18 @@ static bool keepNames(const std::string& folder, const std::vector<std::string>&
 
 /** How the user likes the screen. */
 struct Look {
-    int left = 0, width = 1, size = 1, popups = 1, always = 0;
+    int left = 0, width = 1, size = 1, popups = 1, always = 0, nsfw = 0, nsfl = 0, censor = 0;
     int side() const { return width == 0 ? 384 : width == 2 ? MOST_SIDE : 480; }
     int letters() const { return size == 0 ? 21 : size == 2 ? 31 : size == 3 ? 38 : 25; }
     /** Kept in the same way as the login, which allows only letters and digits. */
-    std::string packed() const { return "dggsettingsv1" + std::to_string(left) + std::to_string(width) + std::to_string(size) + std::to_string(popups) + std::to_string(always); }
+    std::string packed() const { return "dggsettingsv1" + std::to_string(left) + std::to_string(width) + std::to_string(size) + std::to_string(popups) + std::to_string(always) + std::to_string(nsfw) + std::to_string(nsfl) + std::to_string(censor); }
     static Look from(const std::string& kept) {
         Look look;
-        // Version 1.0 and before had one setting fewer.
-        if ((kept.size() != 17 && kept.size() != 18) || kept.compare(0, 13, "dggsettingsv1")) return look;
+        // Older versions had fewer settings.
+        if (kept.size() < 17 || kept.size() > 21 || kept.compare(0, 13, "dggsettingsv1")) return look;
         auto digit = [&](size_t i, int most, int usual) { int v = 13 + i < kept.size() ? kept[13 + i] - '0' : -1; return v >= 0 && v <= most ? v : usual; };
         look.left = digit(0, 1, 0); look.width = digit(1, 2, 1); look.size = digit(2, 3, 1); look.popups = digit(3, 1, 1); look.always = digit(4, 1, 0);
+        look.nsfw = digit(5, 1, 0); look.nsfl = digit(6, 1, 0); look.censor = digit(7, 1, 0);
         return look;
     }
 };
@@ -568,7 +596,7 @@ int main(int argc, char** argv) {
         if (!complete()) folder = usual;
     // A tile app may not be allowed to write in its own folder.
     if (!logOpen(folder + "/dgg.log")) logOpen("/download0/dgg.log");
-    logLine("DGG 1.8 starting");
+    logLine("DGG 1.9 starting");
     std::string assets = folder + "/assets";
     logLine("Running from %s", folder.c_str());
 #ifdef DIAG
@@ -633,7 +661,7 @@ int main(int argc, char** argv) {
     Emotes emotes;
     // Until the list of emotes arrives, any single word counts.
     chat.isEmote = [&](const std::string& word) { return !emotes.version() || emotes.find(word); };
-    for (const std::string& name : recallNames(folder)) chat.ignore(name, true);
+    for (const std::string& name : recallList(folder, "ignored")) chat.ignore(name, true);
     std::string savedKey = recall(folder, "login");
     if (!savedKey.empty()) chat.login(savedKey);
 #ifndef __PROSPERO__
@@ -674,6 +702,16 @@ int main(int argc, char** argv) {
     Look look = Look::from(recall(folder, "settings"));
     column.size = look.letters();
     column.always = look.always;
+    column.censor = look.censor;
+    chat.filter(look.nsfw, look.nsfl);
+    // What was starred and what should stand out.
+    std::vector<std::string> favorites = recallList(folder, "favorites"), words = recallList(folder, "words"), litPeople = recallList(folder, "people"), stars;
+    auto relight = [&] {
+        column.words = words;
+        column.people.clear();
+        for (const std::string& nick : litPeople) column.people.insert(small(nick));
+    };
+    relight();
     column.hidden = recall(folder, "hidden");
     Streams::View show;
     unsigned chatVersion = 0, showVersion = 0;
@@ -681,7 +719,7 @@ int main(int argc, char** argv) {
     Uint32 infoUntil = SDL_GetTicks() + 8000, quitUntil = 0, held = 0, tick = 0, report = SDL_GetTicks(), scrolledAt = 0;
     int direction = 0, stick = 0, lean = 0;
     std::shared_ptr<Picture> last;
-    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED, IGNORED, EMOTES } panel = NOTHING;
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED, IGNORED, EMOTES, PEOPLE, PERSON, LIT } panel = NOTHING;
     int choice = 0;
     Panel menuOn = NOTHING;
     Keyboard keyboard;
@@ -717,6 +755,12 @@ int main(int argc, char** argv) {
     unsigned gridEmotes = 0;
     int gridColumns = 6, gridRows = 6;
     Uint32 gridDrawn = 0;
+    // Who is in chat, and the one that was chosen.
+    std::vector<Present> crowd;
+    std::string crowdFor;
+    Uint32 crowdAt = 0;
+    Present person;
+    int crowdRows = 10;
     // A small card in the corner.
     struct { std::string title; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
     const Uint32 began = SDL_GetTicks();
@@ -736,7 +780,7 @@ int main(int argc, char** argv) {
             whisperTo.clear();
         }
         if (panel == PICKING && next != PICKING) { column.newest(); columnAgain = true; }
-        if (next != panel) { choice = 0; menuOn = NOTHING; }
+        if (next != panel) { choice = 0; menuOn = NOTHING; seeking = false; }
         panel = next;
         if (next == WRITING) offeredFor = "\x01";
         else if (!offeredFor.empty()) { offeredFor.clear(); keyboard.offer({}); }
@@ -777,6 +821,8 @@ int main(int argc, char** argv) {
         all.push_back({MENTIONS, "Messages with your name" + fresh(mentionsKnown - mentionsRead)});
         all.push_back({TALKS, "Whispers" + fresh(unsigned(unread()))});
         all.push_back({EMOTES, "Emotes"});
+        all.push_back({PEOPLE, "Who's in chat"});
+        all.push_back({LIT, "Highlighted words and people"});
         if (!ignored.empty()) all.push_back({IGNORED, "Ignored people   " + std::to_string(ignored.size())});
         all.push_back({SETTINGS, "Chat settings"});
         all.push_back({QUALITY, "Picture quality"});
@@ -811,8 +857,59 @@ int main(int argc, char** argv) {
         listFromKeys = fromKeys;
         showPanel(EMOTES);
         finder.words.clear();
-        seeking = false;
+        finder.hint = "Any part of the name";
+        finder.about = "The emotes above change as you type";
+        finder.back = "the emotes";
         gridFor = "\x01";
+    };
+    // Starts at the top, or at [on] when coming back from them.
+    auto openPeople = [&](const std::string& on) {
+        const std::string search = on.empty() ? "" : finder.words;
+        showPanel(PEOPLE);
+        finder.words = crowdFor = search;
+        finder.hint = "Any part of a name";
+        finder.about = "The names above change as you type";
+        finder.back = "the names";
+        crowd = chat.everyone(search);
+        crowdAt = SDL_GetTicks();
+        for (size_t i = 0; i < crowd.size(); i++) if (crowd[i].nick == on) choice = int(i);
+    };
+    // Makes someone's messages stand out, or stops it.
+    auto highlight = [&](const std::string& nick) {
+        auto found = std::find_if(litPeople.begin(), litPeople.end(), [&](const std::string& one) { return small(one) == small(nick); });
+        const bool on = found == litPeople.end();
+        if (on && litPeople.size() >= 500) { tell("That's too many people. Take someone off first."); return; }
+        if (on) litPeople.push_back(nick); else litPeople.erase(found);
+        relight();
+        columnAgain = true;
+        const bool kept = keepList(folder, "people", litPeople);
+        tell((on ? "Highlighting " : "No longer highlighting ") + nick + (kept ? "" : ", but only until DGG closes"));
+    };
+    auto addWord = [&] {
+        std::string word = finder.words;
+        word.erase(0, std::min(word.find_first_not_of(' '), word.size()));
+        while (!word.empty() && word.back() == ' ') word.pop_back();
+        finder.words.clear();
+        seeking = false;
+        if (word.empty()) return;
+        if (word.size() > 60 || words.size() >= 100) { tell(word.size() > 60 ? "That's too long to highlight" : "That's too many words. Take one off first."); return; }
+        if (std::any_of(words.begin(), words.end(), [&](const std::string& one) { return small(one) == small(word); })) { tell("That one is already highlighted"); return; }
+        words.push_back(word);
+        relight();
+        columnAgain = true;
+        const bool kept = keepList(folder, "words", words);
+        tell("Highlighting \"" + word + "\"" + (kept ? "" : ", but only until DGG closes"));
+    };
+    // What can be done with the chosen person.
+    enum Deed { MENTION, WHISPER_THEM, LIGHT, IGNORE };
+    auto deeds = [&] {
+        std::vector<std::pair<Deed, std::string>> all{{MENTION, "Mention in chat"}};
+        if (small(person.nick) == small(me)) return all;
+        all.push_back({WHISPER_THEM, "Write a whisper"});
+        all.push_back({LIGHT, column.people.count(small(person.nick)) ? "Stop highlighting" : "Highlight their messages"});
+        const bool off = std::any_of(ignored.begin(), ignored.end(), [&](const std::string& one) { return small(one) == small(person.nick); });
+        if (off || std::string(Chat::groupName(person.group)) != "Bots") all.push_back({IGNORE, off ? "Stop ignoring" : "Ignore"});
+        return all;
     };
     // Back to where the words are, with [name] added if there is one.
     auto closeEmotes = [&](const std::string& name) {
@@ -840,7 +937,7 @@ int main(int argc, char** argv) {
 
     // The buttons while a menu, the keyboard or the phone panel is open.
     auto pressPanel = [&](int button) {
-        if (panel == EMOTES && button != OPTIONS) {
+        if ((panel == EMOTES || panel == PEOPLE || panel == LIT) && button != OPTIONS && (seeking || panel != LIT)) {
             if (seeking) switch (button) {
                 case UP: finder.move(0, -1); break;
                 case DOWN: finder.move(0, 1); break;
@@ -848,8 +945,21 @@ int main(int argc, char** argv) {
                 case RIGHT: finder.move(1, 0); break;
                 case SQUARE: finder.remove(); break;
                 case L1: finder.capital(); break;
-                case CROSS: if (finder.press() == Keyboard::Send) seeking = false; break;
-                case CIRCLE: case TRIANGLE: seeking = false; break;
+                case CROSS: if (finder.press() != Keyboard::Send) break; if (panel == LIT) addWord(); seeking = false; break;
+                case CIRCLE: case TRIANGLE: seeking = false; if (panel == LIT) finder.words.clear(); break;
+            }
+            else if (panel == PEOPLE) {
+                const int count = int(crowd.size());
+                auto to = [&](int next) { choice = std::max(0, std::min(next, count - 1)); };
+                switch (button) {
+                    case UP: to(choice - 1); break;
+                    case DOWN: to(choice + 1); break;
+                    case L1: to(choice - crowdRows); break;
+                    case R1: to(choice + crowdRows); break;
+                    case TRIANGLE: seeking = true; break;
+                    case CROSS: if (choice < count) { person = crowd[size_t(choice)]; showPanel(PERSON); } break;
+                    case CIRCLE: showPanel(NOTHING); break;
+                }
             }
             else {
                 const int count = int(grid.size()), page = gridColumns * gridRows;
@@ -863,12 +973,21 @@ int main(int argc, char** argv) {
                     case L1: to(std::max(0, choice - page)); break;
                     case R1: to(std::min(count - 1, choice + page)); break;
                     case TRIANGLE: seeking = true; break;
+                    case SQUARE:
+                        if (choice < count) {
+                            const std::string& name = grid[size_t(choice)]->name;
+                            auto found = std::find(favorites.begin(), favorites.end(), name);
+                            if (found == favorites.end()) favorites.push_back(name); else favorites.erase(found);
+                            if (!keepList(folder, "favorites", favorites)) tell("Your favorites are remembered only until DGG closes");
+                        }
+                        break;
                     case CROSS: if (choice < count) closeEmotes(grid[size_t(choice)]->name); break;
                     case CIRCLE: closeEmotes(""); break;
                 }
             }
             return;
         }
+        if (panel == PERSON && button == CIRCLE) { openPeople(person.nick); return; }
         if (button == CIRCLE || button == OPTIONS) {
             showPanel(button == CIRCLE && panel == TALK ? TALKS : button == CIRCLE && panel == WRITING && !whisperTo.empty() && talkWith == whisperTo ? TALK : NOTHING);
             return;
@@ -885,6 +1004,7 @@ int main(int argc, char** argv) {
                 case STREAMS: openStreams(); break;
                 case PICKING: openPicking(); break;
                 case EMOTES: openEmotes(false); break;
+                case PEOPLE: openPeople(""); break;
                 default: showPanel(to);
             }
             return;
@@ -908,6 +1028,48 @@ int main(int argc, char** argv) {
             else if (button == CROSS && who && who->combo == 1) answer(who->nick);
             else if (button == SQUARE && who && who->combo == 1) { talkWith.clear(); whisper(who->nick); }
             else if (button == TRIANGLE && who && who->combo == 1) ignoreThem(who->nick);
+            else if (button == R1 && who && who->combo == 1) highlight(who->nick);
+            return;
+        }
+        if (panel == PERSON) {
+            const auto all = deeds();
+            turn(int(all.size()));
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS) switch (all[size_t(choice) % all.size()].first) {
+                case MENTION: answer(person.nick); break;
+                case WHISPER_THEM: talkWith.clear(); whisper(person.nick); break;
+                case LIGHT: highlight(person.nick); break;
+                case IGNORE: {
+                    const bool on = all[size_t(choice)].second == "Ignore";
+                    const std::string wrong = chat.ignore(person.nick, on);
+                    tell(!wrong.empty() ? wrong : (on ? "You're ignoring " : "You're no longer ignoring ") + person.nick);
+                }
+            }
+            return;
+        }
+        if (panel == LIT) {
+            const int all = 1 + int(words.size() + litPeople.size());
+            turn(all);
+            if (button == L1) showPanel(NOTHING);
+            else if (button == CROSS && choice == 0) {
+                finder.words.clear();
+                finder.hint = "A word, or a few";
+                finder.about = "Messages with it will stand out in chat";
+                finder.back = "the list";
+                seeking = true;
+            } else if (button == CROSS && choice < all) {
+                const size_t at = size_t(choice) - 1;
+                if (at >= words.size()) highlight(std::string(litPeople[at - words.size()]));
+                else {
+                    const std::string word = words[at];
+                    words.erase(words.begin() + long(at));
+                    relight();
+                    columnAgain = true;
+                    const bool kept = keepList(folder, "words", words);
+                    tell("No longer highlighting \"" + word + "\"" + (kept ? "" : ", but only until DGG closes"));
+                }
+                choice = std::min(choice, int(words.size() + litPeople.size()));
+            }
             return;
         }
         if (panel == IGNORED) {
@@ -960,16 +1122,18 @@ int main(int argc, char** argv) {
             return;
         }
         if (panel == SETTINGS) {
-            turn(5);
+            turn(8);
             if (button == L1) { showPanel(NOTHING); return; }
             if (button != LEFT && button != RIGHT && button != CROSS) return;
-            int* what[5] = {&look.left, &look.width, &look.size, &look.always, &look.popups};
-            const int count[5] = {2, 3, 4, 2, 2};
-            int row = choice % 5;
+            int* what[8] = {&look.left, &look.width, &look.size, &look.always, &look.nsfw, &look.nsfl, &look.censor, &look.popups};
+            const int count[8] = {2, 3, 4, 2, 2, 2, 2, 2};
+            int row = choice % 8;
             *what[row] = (*what[row] + (button == LEFT ? count[row] - 1 : 1)) % count[row];
             column.size = look.letters();
             column.always = look.always;
-            if (!chatOn && row < 4) chatOn = true;
+            column.censor = look.censor;
+            chat.filter(look.nsfw, look.nsfl);
+            if (!chatOn && row < 7) chatOn = true;
             spread();
             if (!keep(folder, "settings", look.packed())) tell("These settings last only until DGG closes");
             return;
@@ -1088,7 +1252,7 @@ int main(int argc, char** argv) {
             }
         }
         // Held left, right and delete only repeat on the keyboard: elsewhere they'd skip channels.
-        if (direction != UP && direction != DOWN && panel != WRITING && panel != EMOTES) direction = 0;
+        if (direction != UP && direction != DOWN && panel != WRITING && panel != EMOTES && !seeking) direction = 0;
         if (direction && SDL_TICKS_PASSED(now, held)) { press(direction); held = now + (panel == NOTHING ? 60 : 110); }
         if (stick && chatOn && now - scrolledAt >= 16) {
             column.move(-stick * 30 / 32768);
@@ -1187,7 +1351,7 @@ int main(int argc, char** argv) {
             again = true;
         }
         if (chat.ignoring(ignoredKnown, ignored)) {
-            if (!keepNames(folder, ignored)) tell("The ignored people are remembered only until DGG closes");
+            if (!keepList(folder, "ignored", ignored)) tell("The ignored people are remembered only until DGG closes");
             if (panel == IGNORED && ignored.empty()) showPanel(NOTHING);
             // What they just wrote may still be in the corner.
             popup.until = 0;
@@ -1200,9 +1364,22 @@ int main(int argc, char** argv) {
             gridFor = finder.words;
             gridEmotes = emotes.version();
             grid = emotes.with(gridFor);
+            // Starred ones come first. Starring one leaves it where it is until the list is opened again.
+            if (changed) stars = favorites;
+            std::stable_partition(grid.begin(), grid.end(), [&](const Emote* e) { return std::find(stars.begin(), stars.end(), e->name) != stars.end(); });
             // The chosen one stays chosen if one that can't be shown drops out.
             auto found = changed ? grid.end() : std::find(grid.begin(), grid.end(), on);
             choice = changed ? 0 : found != grid.end() ? int(found - grid.begin()) : std::max(0, std::min(choice, int(grid.size()) - 1));
+            again = true;
+        }
+        if (panel == PEOPLE && (finder.words != crowdFor || now - crowdAt > 5000)) {
+            // The chosen one stays chosen while others come and go.
+            const std::string on = finder.words == crowdFor && size_t(choice) < crowd.size() ? crowd[size_t(choice)].nick : "";
+            crowdFor = finder.words;
+            crowdAt = now;
+            crowd = chat.everyone(crowdFor);
+            choice = on.empty() ? 0 : std::max(0, std::min(choice, int(crowd.size()) - 1));
+            for (size_t i = 0; i < crowd.size(); i++) if (crowd[i].nick == on) choice = int(i);
             again = true;
         }
         if (panel == EMOTES && listMoving && now - gridDrawn >= 50) again = true;
@@ -1509,8 +1686,9 @@ int main(int argc, char** argv) {
                         stage.stamp(small.data(), cx + (cellWide - w) / 2, cy + 36 - h / 2, w, h, 0, H);
                     }
                 }
-                const std::string name = text.fit(e.name, 18, cellWide - 24);
-                text.draw(stage, cx + (cellWide - text.width(name, 18)) / 2, cy + 66, name, 18, on ? BACK : QUIET);
+                const bool star = std::find(favorites.begin(), favorites.end(), e.name) != favorites.end();
+                const std::string name = text.fit((star ? "★ " : "") + e.name, 18, cellWide - 24);
+                text.draw(stage, cx + (cellWide - text.width(name, 18)) / 2, cy + 66, name, 18, on ? BACK : star ? GOLD : QUIET);
             }
             if (!seeking) {
                 if (size_t(choice) < grid.size()) {
@@ -1520,31 +1698,103 @@ int main(int argc, char** argv) {
                     text.draw(stage, x + 36, end - 94, text.fit(e.name, 26, wideCard - 72 - room, true), 26, WHITE, true);
                     text.draw(stage, x + wideCard - 36 - text.width(needs, 22), end - 91, needs, 22, GOLD);
                 }
-                text.draw(stage, x + 36, end - 50, "✕ Use it     △ Search     L1 R1 Page     ○ Close", 24, QUIET);
+                text.draw(stage, x + 36, end - 50, "✕ Use it     □ Star     △ Search     L1 R1 Page     ○ Close", 24, QUIET);
             } else {
                 const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
                 finder.draw(stage, text, 0, H - Keyboard::HIGH, wide, "Search the emotes", false, colours);
             }
+        } else if (panel == PEOPLE) {
+            const int count = int(crowd.size()), wideCard = std::min(wide - 48, 1000), x = (wide - wideCard) / 2, y = 16, end = seeking ? H - Keyboard::HIGH - 12 : H - 16, rowHigh = 58;
+            const int rows = std::max(1, (end - y - 84 - (seeking ? 16 : 64)) / rowHigh);
+            if (!seeking) crowdRows = rows;
+            stage.rounded(x, y, wideCard, end - y, 24, BAR);
+            text.draw(stage, x + 36, y + 22, "Who's in chat", 34, WHITE, true);
+            const std::string many = grouped(count) + (count == 1 ? " person" : " people") + (finder.words.empty() ? "" : " with \"" + finder.words + "\"");
+            text.draw(stage, x + wideCard - 36 - text.width(many, 24), y + 30, many, 24, QUIET);
+            if (!count) text.draw(stage, x + 36, y + 100, finder.words.empty() ? "Chat isn't connected yet..." : "Nobody in chat has that in their name.", 30, QUIET);
+            const int first = std::max(0, std::min(choice - rows / 2, count - rows));
+            for (int i = first; i < std::min(count, first + rows); i++) {
+                const Present& one = crowd[size_t(i)];
+                const bool on = i == choice && !seeking;
+                const int at = y + 80 + (i - first) * rowHigh;
+                stage.rounded(x + 24, at, wideCard - 48, rowHigh - 6, 12, on ? ACCENT : CARD);
+                const std::string group = Chat::groupName(one.group);
+                const int right = x + wideCard - 44 - text.width(group, 20);
+                text.draw(stage, right, at + 13, group, 20, on ? BACK : QUIET);
+                const NameLook look = emotes.look(one.features);
+                int tx = x + 44;
+                for (const Emote* badge : look.badges) if (auto picture = emotes.picture(badge)) {
+                    bool moves = false;
+                    stage.stamp(picture->at(0, moves).data(), tx, at + (rowHigh - 6 - badge->h) / 2, badge->w, badge->h, 0, H);
+                    tx += badge->w + 6;
+                }
+                tx = text.draw(stage, tx, at + 7, text.fit(one.nick, 26, std::max(60, right - tx - 40), true), 26, on ? BACK : look.coloured ? Colour{look.r, look.g, look.b} : WHITE, true);
+                const size_t slash = one.watching.find('/');
+                if (slash != std::string::npos && right - tx > 160) text.draw(stage, tx + 20, at + 13, text.fit("watching " + one.watching.substr(slash + 1), 20, right - tx - 40), 20, on ? BACK : QUIET);
+            }
+            if (!seeking) text.draw(stage, x + 36, end - 50, "✕ Choose     △ Search     L1 R1 Page     ○ Close", 24, QUIET);
+            else {
+                const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
+                finder.draw(stage, text, 0, H - Keyboard::HIGH, wide, "Find someone in chat", false, colours);
+            }
+        } else if (panel == PERSON) {
+            const auto all = deeds();
+            const int count = int(all.size()), tall = 200 + count * 68, x = (wide - 720) / 2, y = std::max(16, (high - tall) / 2);
+            choice = std::min(choice, count - 1);
+            stage.rounded(x, y, 720, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, text.fit(person.nick, 34, 648, true), 34, WHITE, true);
+            const size_t slash = person.watching.find('/');
+            text.draw(stage, x + 36, y + 74, text.fit(std::string(Chat::groupName(person.group)) + (slash == std::string::npos ? "" : "     watching " + person.watching.substr(slash + 1)), 24, 648), 24, QUIET);
+            for (int i = 0; i < count; i++) {
+                const int at = y + 128 + i * 68;
+                stage.rounded(x + 24, at, 672, 60, 14, i == choice ? ACCENT : CARD);
+                text.draw(stage, x + 48, at + 9, all[size_t(i)].second, 30, i == choice ? BACK : WHITE, true);
+            }
+            text.draw(stage, x + 36, y + tall - 52, "✕ Choose     ○ Back", 24, QUIET);
+        } else if (panel == LIT) {
+            const int count = 1 + int(words.size() + litPeople.size()), rows = std::min(seeking ? 5 : 10, count), wideCard = 820, tall = 158 + rows * 68 + 36;
+            const int x = (wide - wideCard) / 2, y = seeking ? 16 : std::max(16, (H - tall) / 2);
+            choice = std::max(0, std::min(choice, count - 1));
+            const int from = std::max(0, std::min(choice - rows / 2, count - rows));
+            stage.rounded(x, y, wideCard, tall, 24, BAR);
+            text.draw(stage, x + 36, y + 24, "Highlighted words and people", 34, WHITE, true);
+            for (int i = from; i < from + rows; i++) {
+                const int at = y + 88 + (i - from) * 68;
+                const bool on = i == choice && !seeking;
+                stage.rounded(x + 24, at, wideCard - 48, 60, 14, on ? ACCENT : CARD);
+                const size_t n = size_t(i);
+                const std::string label = !i ? "+ Add a word" : n <= words.size() ? words[n - 1] : "@" + litPeople[n - 1 - words.size()];
+                text.draw(stage, x + 48, at + 9, text.fit(label, 30, wideCard - 260, true), 30, on ? BACK : !i ? ACCENT : WHITE, true);
+                if (i && on) text.draw(stage, x + wideCard - 48 - text.width("Take off", 24), at + 14, "Take off", 24, BACK);
+            }
+            text.draw(stage, x + 36, y + 88 + rows * 68 + 6, "For a person, choose their message with D-pad up and press R1.", 23, QUIET);
+            text.draw(stage, x + 36, y + tall - 50, "✕ Choose     ○ Close", 24, QUIET);
+            if (seeking) {
+                const Colour colours[5] = {BAR, RAISED, WHITE, QUIET, ACCENT};
+                finder.draw(stage, text, 0, H - Keyboard::HIGH, wide, "Highlight a word", false, colours);
+            }
         } else if (panel == SETTINGS) {
-            const char* names[5] = {"Chat is on the", "Chat width", "Text size", "Emotes move", "Pop-ups"};
+            const char* names[8] = {"Chat is on the", "Chat width", "Text size", "Emotes move", "Messages marked NSFW", "Messages marked NSFL", "Bad words", "Pop-ups"};
             const char* moves[] = {"For a moment", "All the time"};
             const char* sides[] = {"Right", "Left"};
             const char* widths[] = {"Narrow", "Normal", "Wide"};
             const char* sizesOf[] = {"Small", "Normal", "Large", "Very large"};
             const char* pops[] = {"Off", "On"};
-            const char* values[5] = {sides[look.left], widths[look.width], sizesOf[look.size], moves[look.always], pops[look.popups]};
-            int tall = 158 + 5 * 76 + 36, x = (wide - 820) / 2, y = std::max(16, (high - tall) / 2);
+            const char* hides[] = {"Shown", "Hidden"};
+            const char* rude[] = {"Shown", "Starred out"};
+            const char* values[8] = {sides[look.left], widths[look.width], sizesOf[look.size], moves[look.always], hides[look.nsfw], hides[look.nsfl], rude[look.censor], pops[look.popups]};
+            int tall = 158 + 8 * 76 + 36, x = (wide - 820) / 2, y = std::max(16, (high - tall) / 2);
             stage.rounded(x, y, 820, tall, 24, BAR);
             text.draw(stage, x + 36, y + 24, "Chat settings", 34, WHITE, true);
-            for (int i = 0; i < 5; i++) {
-                bool on = i == choice % 5;
+            for (int i = 0; i < 8; i++) {
+                bool on = i == choice % 8;
                 int at = y + 88 + i * 76;
                 stage.rounded(x + 24, at, 772, 68, 14, on ? ACCENT : CARD);
                 text.draw(stage, x + 48, at + 13, names[i], 30, on ? BACK : WHITE, true);
                 std::string value = on ? std::string("◀  ") + values[i] + "  ▶" : values[i];
                 text.draw(stage, x + 772 - text.width(value, 30), at + 13, value, 30, on ? BACK : QUIET);
             }
-            text.draw(stage, x + 36, y + 88 + 5 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
+            text.draw(stage, x + 36, y + 88 + 8 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
             text.draw(stage, x + 36, y + tall - 50, "◀ ▶ Change     ○ Close", 24, QUIET);
         } else if (panel == PINNED && pinned) {
             // As big as fits, however long it is.

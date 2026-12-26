@@ -20,8 +20,20 @@ struct Message {
     int combo = 1;
     std::vector<std::string> features;
     double when = 0;
+    /** How chat names this message when a moderator puts a spotlight on it, and who did. */
+    std::string key, spotlight;
     /** The same message keeps its number when it changes, and [change] tells when it last did. */
     unsigned id = 0, change = 0;
+};
+
+/** Someone in chat right now. */
+struct Present {
+    std::string nick;
+    std::vector<std::string> features;
+    /** The stream they watch, such as "kick/name", or empty. */
+    std::string watching;
+    /** Which of [Chat::groupName] they belong to. */
+    int group = 0;
 };
 
 struct Poll {
@@ -103,6 +115,16 @@ public:
 
     /** Stops or starts showing what someone writes, whispers included. Chat isn't told. Gives what went wrong, or nothing. */
     std::string ignore(const std::string& nick, bool on);
+    /** Hides messages marked NSFW or NSFL. They come back when it is turned off. */
+    void filter(bool nsfw, bool nsfl);
+    /** Whether [text] has a warning such as NSFW in it, as a word of its own. */
+    static bool marked(const std::string& text, const char* warning) { return mentions(text, warning); }
+    /** The same with stars instead of the words the site hides. */
+    static std::string starred(const std::string& text);
+    /** Everyone in chat with [part] in their name, in the site's order: admins first and bots last. */
+    std::vector<Present> everyone(const std::string& part);
+    static const char* groupName(int group);
+
     /** Gives the ignored people if they changed since [version], in the order of the alphabet. */
     bool ignoring(unsigned& version, std::vector<std::string>& names);
     /** Whether this could be a name in chat. */
@@ -134,9 +156,13 @@ private:
     std::mutex lock;
     std::deque<std::shared_ptr<const Message>> messages;
     std::shared_ptr<const Message> pinned;
-    /** Everyone in chat: the name in small letters, then as they write it. */
-    std::map<std::string, std::string> people;
-    /** The ignored, in the same way. */
+    /** Everyone in chat: their name in small letters, then the rest. */
+    std::map<std::string, Present> people;
+    bool noNsfw = false, noNsfl = false;
+    /** Messages with a spotlight: the message's key, then who put it there. */
+    std::map<std::string, std::string> spotlights;
+    void spotlit();
+    /** The ignored: the name in small letters, then as they write it. */
     std::map<std::string, std::string> ignored;
     unsigned ignoredVersion = 1;
     std::unordered_set<std::string> seen;

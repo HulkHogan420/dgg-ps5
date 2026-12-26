@@ -13,6 +13,8 @@ public:
     bool sure = false;
     /** Only for finding something: no sending, and nothing about the login. */
     bool finding = false;
+    /** What to write, what happens with it, and what △ goes back to, while [finding]. */
+    std::string hint = "Any part of the name", about = "The emotes above change as you type", back = "the emotes";
 
     /** Words to offer while one is being typed. The last [names] of them are people, the rest emotes. */
     void offer(std::vector<std::string> next, size_t names = 0) {
@@ -85,27 +87,27 @@ public:
     void capital() { chosen = -1; shift = !shift; }
 
     void draw(Canvas& to, Text& text, int left, int top, int wide, const std::string& who, bool secret, const Colour (&c)[5]) {
-        const Colour &back = c[0], &key = c[1], &white = c[2], &quiet = c[3], &accent = c[4];
+        const Colour &behind = c[0], &key = c[1], &white = c[2], &quiet = c[3], &accent = c[4];
         const int pad = 28, unit = (wide - pad * 2) / 10, high = 58;
-        to.fill(left, top, wide, to.h - top, back);
+        to.fill(left, top, wide, to.h - top, behind);
         text.draw(to, left + pad, top + 14, who, 24, secret ? Colour{0xF2, 0xC1, 0x4E} : quiet, secret);
         std::string help = "✕ Type   □ Delete   △ Space   L1 Capital";
         if (!suggestions.empty()) help += "   D-pad up  Suggestions   R1 Use";
         help += "   ○ Close";
-        if (finding) help = "✕ Type   □ Delete   △ Back to the emotes";
+        if (finding) help = "✕ Type   □ Delete   △ Back to " + back;
         text.draw(to, left + wide - pad - text.width(help, 22), top + 16, help, 22, quiet);
         to.rounded(left + pad, top + 52, wide - pad * 2, 60, 12, key);
         // The end of what's written is what matters while writing.
         size_t from = 0;
         while (from < words.size() && text.width(words.substr(from), 30) > wide - pad * 2 - 60) Text::next(words, from);
         int x = left + pad + 20;
-        if (words.empty()) text.draw(to, x + 10, top + 61, finding ? "Any part of the name" : secret ? "Write a whisper. Only they will see it" : "Write a message", 30, quiet);
+        if (words.empty()) text.draw(to, x + 10, top + 61, finding ? hint.c_str() : secret ? "Write a whisper. Only they will see it" : "Write a message", 30, quiet);
         else x = text.draw(to, x, top + 61, words.substr(from), 30, white);
         to.fill(x + 2, top + 64, 3, 36, accent);
         const int bar = top + 120;
         to.rounded(left + pad, bar, wide - pad * 2, 52, 12, key);
         if (suggestions.empty()) {
-            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, finding ? "The emotes above change as you type" : "Type two letters of an emote or a name, or @ for names only", 22, quiet);
+            text.draw(to, left + pad + 18, bar + (52 - Text::line(22)) / 2, finding ? about.c_str() : "Type two letters of an emote or a name, or @ for names only", 22, quiet);
         } else {
             int at = left + pad + 12;
             for (size_t i = 0; i < suggestions.size(); i++) {
@@ -113,8 +115,8 @@ public:
                 bool person = i >= suggestions.size() - people;
                 std::string label = text.fit((person ? "@" : "") + suggestions[i], 24, (wide - pad * 2 - 24) / 4 - 40, true);
                 int width = text.width(label, 24, true) + 28;
-                to.rounded(at, bar + 4, width, 44, 10, on ? accent : back);
-                text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? back : person ? accent : white, true);
+                to.rounded(at, bar + 4, width, 44, 10, on ? accent : behind);
+                text.draw(to, at + 14, bar + (52 - Text::line(24)) / 2, label, 24, on ? behind : person ? accent : white, true);
                 at += width + 10;
             }
         }
@@ -128,7 +130,7 @@ public:
                 to.rounded(kx, ky, kw, high, 12, on ? accent : key);
                 std::string label = k.act == LogOut && sure ? "Press again to log out" : k.label;
                 int size = k.act == Write ? 30 : 25;
-                text.draw(to, kx + (kw - text.width(label, size, true)) / 2, ky + (high - Text::line(size)) / 2, label, size, on ? back : lit ? accent : white, true);
+                text.draw(to, kx + (kw - text.width(label, size, true)) / 2, ky + (high - Text::line(size)) / 2, label, size, on ? behind : lit ? accent : white, true);
                 at += k.wide;
             }
         }

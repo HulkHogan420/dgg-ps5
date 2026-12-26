@@ -5,6 +5,8 @@
 - [Chat](#chat)
 - [Whispers](#whispers)
 - [Polls and pinned messages](#polls-and-pinned-messages)
+- [Who's in chat](#whos-in-chat)
+- [Highlights](#highlights)
 - [Ignoring people](#ignoring-people)
 - [Emotes and settings](#emotes-and-settings)
 - [The login key](#the-login-key)
@@ -37,6 +39,16 @@ A running poll is shown at the top of chat. Open the menu with **L1** to vote.
 
 A long pinned message is cut short in chat. The menu shows all of it, and can hide it from chat until a new one is pinned.
 
+## Who's in chat
+
+**Who's in chat** in the menu lists everyone, with moderators first and what each person is watching. **△** searches and **L1** and **R1** turn the page. **✕** opens a person, to mention, whisper to, highlight or ignore them.
+
+## Highlights
+
+Messages with your name always stand out. Under **Highlighted words and people** in the menu you can add your own words. For a person, choose one of their messages with **D-pad up** and press **R1**.
+
+A message a moderator put a spotlight on has a gold line and their name. Posts on X that chat announces are shown too.
+
 ## Ignoring people
 
 Choose a message with **D-pad up**, then press **△** twice to ignore whoever wrote it. `/ignore name` does the same.
@@ -48,11 +60,13 @@ Choose a message with **D-pad up**, then press **△** twice to ignore whoever w
 
 ## Emotes and settings
 
-**Emotes** in the menu, or on the keyboard, shows all of them. **△** searches, **L1** and **R1** turn the page, and **✕** puts the chosen one in your message.
+**Emotes** in the menu, or on the keyboard, shows all of them. **△** searches, **L1** and **R1** turn the page, and **✕** puts the chosen one in your message. **□** stars one, and starred ones come first the next time.
 
 Emotes play for a moment, and again for as long as their message is chosen with **D-pad up**. They can also be set to move all the time.
 
-That, the chat's side, width and text size, and the pop-ups are in the menu under **Chat settings**.
+That, the chat's side, width and text size, and the pop-ups are in the menu under **Chat settings**. You can also hide messages marked NSFW or NSFL there, and have bad words starred out.
+
+Stars, highlights and settings are kept only on this PS5. The ones on destiny.gg are separate.
 
 ## The login key
 

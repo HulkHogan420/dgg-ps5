@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-1.8-5aaeff?style=flat-square" alt="Version 1.8">
+  <img src="https://img.shields.io/badge/version-1.9-5aaeff?style=flat-square" alt="Version 1.9">
   <img src="https://img.shields.io/badge/PS5-jailbroken-003791?style=flat-square&logo=playstation&logoColor=white" alt="For a jailbroken PS5">
   <img src="https://img.shields.io/badge/C%2B%2B-17-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="Written in C++17">
 </p>
@@ -47,7 +47,7 @@ DGG puts Destiny's stream and the destiny.gg chat side by side on your TV. You c
 | **L1** | Menu |
 | **R1** | Write in chat, or log in first |
 | **D-pad left or right** | What chat is watching |
-| **D-pad up** | Choose a message, then ✕ to reply, □ to whisper or △ to ignore |
+| **D-pad up** | Choose a message, then ✕ to reply, □ to whisper, △ to ignore or R1 to highlight |
 | **Right stick** | Scroll chat |
 | **○** | Back to the newest message |
 | **Touchpad** | Show or hide the title and buttons, which go away after a few seconds |
