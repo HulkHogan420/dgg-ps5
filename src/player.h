@@ -1,3 +1,4 @@
+// Video and sound. player.cpp begins with how it works.
 #pragma once
 #include <atomic>
 #include <condition_variable>
@@ -10,6 +11,7 @@
 
 struct AVFrame;
 
+/** One picture of the video, ready to draw, and the moment it belongs to in seconds. */
 struct Picture {
     AVFrame* frame = nullptr;
     int w = 0, h = 0;

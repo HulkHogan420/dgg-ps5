@@ -1,3 +1,4 @@
+// The log and everything that goes over the internet, apart from the video itself.
 #pragma once
 #include <atomic>
 #include <functional>

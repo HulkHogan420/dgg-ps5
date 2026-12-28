@@ -1,3 +1,4 @@
+// DGG chat: its messages, people, polls and whispers, and the connection that brings them.
 #pragma once
 #include <atomic>
 #include <deque>

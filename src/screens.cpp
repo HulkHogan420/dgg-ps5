@@ -1,3 +1,4 @@
+// The part of App that draws: the video, what is written over it, and every panel. The controller is in buttons.cpp.
 #include "app.h"
 #include <algorithm>
 #include <chrono>
@@ -292,6 +293,7 @@ void App::drawIgnored(Canvas& stage, int wide) {
     text.draw(stage, x + 36, y + tall - 52, "✕ Stop ignoring     ○ Close", 24, QUIET);
 }
 
+/** The panel with all emotes in a grid, with the chosen row near the middle. While searching, the keyboard takes the lower part. */
 void App::drawEmotes(Canvas& stage, int wide, Uint32 now) {
     gridDrawn = now;
     listMoving = false;
@@ -348,6 +350,7 @@ void App::drawEmotes(Canvas& stage, int wide, Uint32 now) {
     }
 }
 
+/** The list of who is in chat, with badges, group and what they watch. While searching, the keyboard takes the lower part. */
 void App::drawPeople(Canvas& stage, int wide) {
     const int count = int(crowd.size()), wideCard = std::min(wide - 48, 1000), x = (wide - wideCard) / 2, y = 16, end = seeking ? H - Keyboard::HIGH - 12 : H - 16, rowHigh = 58;
     const int rows = std::max(1, (end - y - 84 - (seeking ? 16 : 64)) / rowHigh);

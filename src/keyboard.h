@@ -86,6 +86,10 @@ public:
     }
     void capital() { chosen = -1; shift = !shift; }
 
+    /**
+     * Draws the keyboard: what it's for, what was written, suggestions and the keys. [who] says where the words go, and
+     * [secret] makes that stand out for a whisper. [c] is the colours, in the order of the line below.
+     */
     void draw(Canvas& to, Text& text, int left, int top, int wide, const std::string& who, bool secret, const Colour (&c)[5]) {
         const Colour &behind = c[0], &key = c[1], &white = c[2], &quiet = c[3], &accent = c[4];
         const int pad = 28, unit = (wide - pad * 2) / 10, high = 58;

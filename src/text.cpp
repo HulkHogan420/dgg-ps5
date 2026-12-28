@@ -1,3 +1,4 @@
+// Draws shapes, pictures and letters, one dot at a time. FreeType turns the fonts into letters.
 #include "text.h"
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -5,6 +6,7 @@
 #include <cstring>
 #include "net.h"
 
+/** Mixes a colour into one dot. [a] is how much of it, up to 255. */
 static inline void blend(uint8_t* d, int r, int g, int b, int a) {
     d[0] = uint8_t(d[0] + (r - d[0]) * a / 255);
     d[1] = uint8_t(d[1] + (g - d[1]) * a / 255);
@@ -99,6 +101,10 @@ uint32_t Text::next(const std::string& text, size_t& at) {
     return letter;
 }
 
+/**
+ * One letter at one size, drawn once and then remembered. Looks for a font that has it, emoji last unless it is clearly one.
+ * An emoji comes as a big picture, so it is made smaller here.
+ */
 const Text::Glyph& Text::glyph(uint32_t letter, int size, bool bold) {
     uint64_t key = uint64_t(letter) << 16 | uint64_t(size) << 1 | uint64_t(bold);
     auto old = cache.find(key);

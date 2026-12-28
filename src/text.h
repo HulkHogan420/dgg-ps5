@@ -1,3 +1,4 @@
+// Drawing on a picture in memory, and writing on it.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -17,6 +18,7 @@ struct Canvas {
     void copy(const uint8_t* from, int fromPitch, int x, int y, int width, int height);
 };
 
+/** Letters from the fonts in the assets folder. */
 class Text {
 public:
     bool start(const std::string& assets);

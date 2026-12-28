@@ -1,3 +1,4 @@
+// Reading AVIF, the kind of file some emotes come in.
 #pragma once
 #include <string>
 #include <vector>

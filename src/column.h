@@ -1,3 +1,4 @@
+// The chat column beside the video: how messages are laid out and drawn, scrolling, and choosing one.
 #pragma once
 #include <SDL2/SDL.h>
 #include <algorithm>
@@ -107,6 +108,11 @@ public:
     }
     bool back() const { return scroll > 0; }
 
+    /**
+     * Draws the whole column, from [left] to the edge of the screen: the top with the poll or pinned message, then the
+     * messages from the newest upwards until the space is full, then the help for a chosen message.
+     * If the chosen message isn't wholly in view, it scrolls there and draws once more.
+     */
     void draw(Canvas& to, int left) {
         const int pad = 22, room = to.w - left - pad * 2;
         to.fill(left, 0, to.w - left, to.h, BAR);

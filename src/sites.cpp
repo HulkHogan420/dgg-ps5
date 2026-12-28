@@ -1,3 +1,4 @@
+// Asks Kick, Twitch, YouTube, linkers.ooo and AngelThump about a channel. Each has its own way of answering.
 #include "sites.h"
 #include <cstdio>
 #include <cstdlib>

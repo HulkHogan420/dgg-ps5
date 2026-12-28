@@ -1,3 +1,5 @@
+// Keeps the app going: starts everything, then takes in what is new from chat, the streams and the clock.
+// The other two parts of App are buttons.cpp and screens.cpp.
 #include "app.h"
 #include <algorithm>
 #include <cstdlib>
@@ -13,6 +15,10 @@ extern "C" int sceSystemServicePowerTick(void);
 App::App(Text& text, const std::string& folder, SDL_Window* window, SDL_Surface* screen, SDL_Surface* page)
     : text(text), folder(folder), window(window), screen(screen), page(page), canvas{static_cast<uint8_t*>(page->pixels), W, H, page->pitch}, columnDots(size_t(MOST_SIDE) * H * 4) {}
 
+/**
+ * Starts every part in turn, says what to do when a phone asks for something, and puts back what was kept from last time.
+ * The phone calls from another thread, so what it asks is only noted here. The main loop picks it up.
+ */
 void App::start(const std::string& assets, const char* channel) {
     STEP("player");
     player.start(assets);
@@ -78,6 +84,7 @@ void App::start(const std::string& assets, const char* channel) {
     report = began = SDL_GetTicks();
 }
 
+/** The main loop: buttons first, then what is new, and it draws only if something changed. */
 void App::run() {
     while (running) {
         const Uint32 now = SDL_GetTicks();
@@ -159,6 +166,10 @@ void App::news(Uint32 now) {
 #endif
 }
 
+/**
+ * Takes over what is new in chat, and works out what that means here: words that chat refused and are given back,
+ * new mentions and polls, and a panel that must close because what it showed is gone.
+ */
 void App::readChat(Uint32 now) {
     Chat::View freshChat;
     if (!chat.changed(chatVersion, freshChat)) return;

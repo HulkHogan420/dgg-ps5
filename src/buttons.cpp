@@ -1,3 +1,4 @@
+// The part of App that answers the controller: what each button does, on the main screen and in every panel.
 #include "app.h"
 #include <algorithm>
 #include <cstdio>
@@ -274,6 +275,7 @@ void App::controls(Uint32 now) {
     }
 }
 
+/** One press of a button. An open panel gets it first; the rest is for the main screen. */
 void App::press(int button) {
     Uint32 now = SDL_GetTicks();
     again = true;
@@ -569,6 +571,7 @@ void App::pressQuality(int button) {
     }
 }
 
+/** The keyboard, for chat or a whisper. What is written goes away only once it was accepted. */
 void App::pressWriting(int button) {
     switch (button) {
         case UP: keyboard.move(0, -1); break;

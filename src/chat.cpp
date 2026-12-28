@@ -1,3 +1,5 @@
+// The connection to DGG chat, and what we do there: writing, whispering, voting and ignoring people.
+// What chat sends is taken in by events.cpp.
 #include "chat.h"
 #include <algorithm>
 #include <cctype>
@@ -7,6 +9,10 @@
 #include "json.h"
 #include "net.h"
 
+/**
+ * Connects to chat on a thread of its own, which goes on until DGG closes. If the login key is refused, it carries on
+ * without one, so chat can still be read. A changed key makes [onTurn] end the connection, and the next one uses it.
+ */
 void Chat::start() {
     thread = std::thread([this] {
         Socket wire;
@@ -107,6 +113,10 @@ std::vector<std::string> Chat::take() {
     return now;
 }
 
+/**
+ * Sends what was written, or does what a command such as "/w name" asks. Gives what is wrong, or nothing.
+ * A command DGG doesn't know is never sent, as everyone would see it.
+ */
 std::string Chat::write(const std::string& written) {
     // With a space before it, "/w name" would otherwise go to everyone.
     const std::string text = written.substr(std::min(written.find_first_not_of(" \t\r\n"), written.size()));

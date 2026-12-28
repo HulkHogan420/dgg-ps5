@@ -1,3 +1,4 @@
+// A very small web server for devices in the home. phone.h says what they may do.
 #include "phone.h"
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -159,6 +160,10 @@ static size_t whole(const std::string& request) {
     return head + 4 + std::min<size_t>(length, 1 << 20);
 }
 
+/**
+ * Lets devices in through [door] and answers them, all in turn on one thread. A visitor first sends a question ([in]), then
+ * gets the answer ([out]), and has ten seconds for both. Only devices in the home get in.
+ */
 void Phone::serve(int door) {
     // Browsers open several connections at once and leave some idle, so nobody may hold up the rest.
     struct Visitor { int file; std::string in, out; size_t done; std::chrono::steady_clock::time_point until; };
@@ -250,6 +255,11 @@ bool Phone::known(const std::string& head) {
     return false;
 }
 
+/**
+ * Works out the answer to one request. The order matters: first the page itself, which anyone at home may see while its panel
+ * is open, then the two ways to get in with a code, then what a phone with the secret may do. What comes after that is only
+ * for a browser that was let in.
+ */
 std::string Phone::answer(const std::string& request) {
     size_t end = request.find("\r\n\r\n"), space = request.find(' ');
     if (end == std::string::npos || space == std::string::npos) return "";

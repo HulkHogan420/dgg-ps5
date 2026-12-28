@@ -1,3 +1,14 @@
+// Plays a live video. Several things happen at the same time, each on its own thread:
+//
+//   1. session() opens the address and keeps reading. Sound is unpacked there right away and put in [sounds].
+//      The packed pictures only go into [packets].
+//   2. video() unpacks those pictures, makes them the right size and puts them in [ready].
+//   3. feed() is called by SDL whenever the speakers need more sound. How far the sound has come is the
+//      clock that everything else follows.
+//   4. picture() is called by the screen, and gives the picture that belongs to that moment.
+//
+// [data] guards what they share, and [moved] wakes whoever waits for a change. Every new address gets a higher
+// number, [wish]. Work that began under an older number sees that and stops by itself.
 #include "player.h"
 #include <SDL2/SDL.h>
 #include <algorithm>
@@ -21,6 +32,7 @@ static double seconds() {
 
 Picture::~Picture() { av_frame_free(&frame); }
 
+/** Opens the sound and starts the thread that plays. Without sound the video still works. */
 void Player::start(const std::string& folder) {
     assets = folder;
     // Its own messages can hold the video's address, which has a key in it.
@@ -63,6 +75,7 @@ void Player::play(const std::string& url) {
 
 void Player::stop() { play(""); }
 
+/** Plays one address after another, and clears everything away in between. */
 void Player::run() {
     while (!quitting) {
         std::string url;
@@ -136,6 +149,7 @@ double Player::soundLevel() {
     return level;
 }
 
+/** The picture for this moment. Goes past those that are already too old, and gives the same one again if nothing newer is due. */
 std::shared_ptr<Picture> Player::picture() {
     std::lock_guard<std::mutex> hold(data);
     if (!hasSound && !flowing && ready.size() >= 3) {
@@ -170,6 +184,7 @@ std::shared_ptr<Picture> Player::picture() {
 
 // ---- Reading and unpacking ------------------------------------------------------------------
 
+/** What openSafely needs to know, as FFmpeg hands on only one thing. */
 struct Guard {
     std::string certificates;
     int (*open)(AVFormatContext*, AVIOContext**, const char*, int, AVDictionary**);
@@ -193,6 +208,7 @@ static int openSafely(AVFormatContext* format, AVIOContext** io, const char* url
     return result;
 }
 
+/** Gets FFmpeg ready to unpack the sound or the pictures, or gives nothing if it can't. */
 static AVCodecContext* unpacker(AVStream* stream, int threads) {
     const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
     AVCodecContext* context = codec ? avcodec_alloc_context3(codec) : nullptr;
@@ -204,7 +220,9 @@ static AVCodecContext* unpacker(AVStream* stream, int threads) {
     return context;
 }
 
+/** Plays one address from beginning to end. Returns when the video is over, can't be opened, or isn't wanted any more. */
 void Player::session(const std::string& url, int turn) {
+    // Open the address. FFmpeg asks [interrupt_callback] all the time whether to give up.
     Guard guard{assets + "/ca-bundle.crt", nullptr, &wish, &quitting, turn};
     AVFormatContext* format = avformat_alloc_context();
     if (!format) return;
@@ -228,6 +246,7 @@ void Player::session(const std::string& url, int turn) {
         if (current(turn)) logLine("Couldn't open the video: %s", why);
         return;
     }
+    // See what's in it, and get ready to unpack the best picture and sound.
     format->max_analyze_duration = 3 * AV_TIME_BASE;
     avformat_find_stream_info(format, nullptr);
     int v = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
@@ -243,6 +262,7 @@ void Player::session(const std::string& url, int turn) {
     }
     if (pictures) logLine("Video open after %.1f s: %dx%d, sound %s", seconds() - began, pictures->width, pictures->height, sound ? "yes" : "no");
 
+    // The pictures get a thread of their own, and this one goes on reading.
     std::thread drawer;
     if (pictures) drawer = std::thread([&] { video(pictures, av_q2d(format->streams[v]->time_base), turn); });
     AVPacket* packet = av_packet_alloc();
@@ -280,6 +300,7 @@ void Player::session(const std::string& url, int turn) {
                     swr_alloc_set_opts2(&convert, &stereo, AV_SAMPLE_FMT_S16, RATE, &frame->ch_layout, AVSampleFormat(frame->format), frame->sample_rate, 0, nullptr);
                     if (!convert || swr_init(convert) < 0) break;
                 }
+                // Now make it 48000 a second, left and right, whatever it was, and note when it belongs.
                 Sound s;
                 s.used = 0;
                 s.samples.resize(size_t(swr_get_out_samples(convert, frame->nb_samples)) * 2);
@@ -321,6 +342,10 @@ void Player::session(const std::string& url, int turn) {
 
 // ---- Pictures -------------------------------------------------------------------------------
 
+/**
+ * Turns packed pictures into ones that can be drawn, a few ahead of time. [unit] is how many seconds one step of the
+ * video's own clock takes.
+ */
 void Player::video(AVCodecContext* codec, double unit, int turn) {
     SwsContext* scaler = nullptr;
     int from[3] = {0, 0, -1}, to[2] = {0, 0}, late = 0;
@@ -338,6 +363,7 @@ void Player::video(AVCodecContext* codec, double unit, int turn) {
             packets.pop_front();
             moved.notify_all();
         }
+        // One packed picture in, and none, one or more finished ones out.
         avcodec_send_packet(codec, packet);
         av_packet_free(&packet);
         while (current(turn) && avcodec_receive_frame(codec, frame) >= 0) {
@@ -360,6 +386,7 @@ void Player::video(AVCodecContext* codec, double unit, int turn) {
             int w = wide, h = high;
             if (frame->width * h > frame->height * w) h = frame->height * w / frame->width & ~1;
             else w = frame->width * h / frame->height & ~1;
+            // A new kind of picture, or another size on the screen, needs a new scaler.
             if (!scaler || from[0] != frame->width || from[1] != frame->height || from[2] != frame->format || to[0] != w || to[1] != h) {
                 sws_freeContext(scaler);
                 scaler = sws_alloc_context();
@@ -383,6 +410,7 @@ void Player::video(AVCodecContext* codec, double unit, int turn) {
                 from[0] = frame->width; from[1] = frame->height; from[2] = frame->format;
                 to[0] = w; to[1] = h;
             }
+            // This one was used for another size before, or never.
             if (target->w != w || target->h != h) {
                 av_frame_free(&target->frame);
                 target->frame = av_frame_alloc();

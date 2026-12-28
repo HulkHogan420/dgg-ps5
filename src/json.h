@@ -95,6 +95,7 @@ private:
             }
             return false;
         }
+        /** Reads one value, with everything inside it. False if it isn't proper JSON, or goes too deep to be meant well. */
         bool value(Json& out, int depth) {
             if (depth > 60) return false;
             space();

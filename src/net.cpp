@@ -1,3 +1,4 @@
+// The log, loading pages, and the lasting connection to chat (a websocket). A certificate that can't be trusted ends the connection.
 #include <sstream>
 #include <fstream>
 #include <atomic>
@@ -65,6 +66,7 @@ static CURL* prepare(const std::string& url, CURL* used = nullptr) {
     return curl;
 }
 
+/** Takes in a page piece by piece. Refuses more than 16 MB. */
 static size_t collect(char* data, size_t size, size_t count, void* to) {
     auto* body = static_cast<std::string*>(to);
     if (body->size() + size * count > 16u << 20) return 0;
@@ -77,6 +79,7 @@ pthread_t diagThread;
 std::atomic<bool> diagInside{false};
 #endif
 
+/** Loads one page, waiting for it. With [json] it sends that first. True only if the site answered with 200, its "fine". */
 static bool load(const std::string& url, const std::string* json, const std::string& header, std::string& body, long* status) {
 #ifdef DIAG
     diagThread = pthread_self();
@@ -183,6 +186,7 @@ void Socket::frame(int kind, const std::string& data) {
     write(out);
 }
 
+/** Opens the connection: an ordinary https request that asks to go on as a websocket, which the site answers with 101. */
 bool Socket::connect(const std::string& host, const std::string& path, const std::atomic<bool>& stop) {
     left.clear();
     curl = prepare("https://" + host);
@@ -221,6 +225,10 @@ bool Socket::connect(const std::string& host, const std::string& path, const std
     return false;
 }
 
+/**
+ * Takes in what arrives until the connection ends. Everything comes in pieces, each beginning with its kind and its length.
+ * Kind 8 means goodbye, 9 asks if we're still here (10 is the answer), and 1 and 2 are messages, perhaps in several pieces.
+ */
 void Socket::listen(const std::atomic<bool>& stop) {
     std::string message;
     std::string part(65536, 0);

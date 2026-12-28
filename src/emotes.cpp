@@ -1,3 +1,4 @@
+// DGG's emotes and badges: the lists, fetching the pictures, and turning any kind of picture file into frames.
 #include "emotes.h"
 #include <algorithm>
 #include <cerrno>
@@ -52,6 +53,10 @@ static bool pixels(const std::string& rule, const char* name, double& out) {
     return found;
 }
 
+/**
+ * Puts the site's two lists together. The first ([json]) has each emote's name and picture. The second ([css]) is the site's
+ * style sheet: many emotes are one wide strip of frames, and only there it says how wide a frame is and how fast it plays.
+ */
 std::vector<Emote> Emotes::read(const std::string& json, const std::string& css) {
     // Only the resting look counts, not what happens when a mouse points at it.
     std::map<std::string, std::string> rules;
@@ -117,6 +122,7 @@ std::vector<Emote> Emotes::read(const std::string& json, const std::string& css)
     return out;
 }
 
+/** The site's list of badges and name colours, the most important first. */
 std::vector<Flair> Emotes::readFlairs(const std::string& json) {
     Json all = Json::parse(json);
     std::stable_sort(all.list.begin(), all.list.end(), [](const Json& a, const Json& b) { return a["priority"].num() < b["priority"].num(); });
@@ -377,6 +383,11 @@ static std::string plainPng(const std::string& file) {
     return out;
 }
 
+/**
+ * Unpacks a picture file into frames at the size for the TV, or gives nothing if it can't be opened.
+ * Animated WebP and AVIF have their own readers. FFmpeg does the rest: GIF and animated PNG part by part, others in one go.
+ * [still] asks for only one frame.
+ */
 std::shared_ptr<EmotePicture> Emotes::open(const Emote& e, const std::string& file, bool still) {
     auto out = std::make_shared<EmotePicture>();
     auto starts = [&](const char* s, size_t n) { return file.size() > 16 && !file.compare(0, n, s, n); };
@@ -524,6 +535,10 @@ std::vector<const Emote*> Emotes::with(const std::string& part) {
     return first;
 }
 
+/**
+ * Fetches pictures one after another, as they are asked for. The [first] thread fetches the lists before that.
+ * Once the pictures take up too much memory, new ones get only one frame.
+ */
 void Emotes::work(bool first) {
     while (first && !stopping && !load()) rest(20000, stopping);
     while (first && !stopping && !loadFlairs()) rest(20000, stopping);

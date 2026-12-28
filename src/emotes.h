@@ -1,3 +1,4 @@
+// DGG's emotes and badges, ready to be drawn.
 #pragma once
 #include <atomic>
 #include <chrono>

@@ -1,3 +1,4 @@
+// Follows the chosen stream and keeps the player going, and keeps the list of what others are watching.
 #include "streams.h"
 #include <algorithm>
 #include <chrono>
@@ -105,6 +106,7 @@ void Streams::pause() {
     player.stop();
 }
 
+/** Takes in the site's two kinds of news about streams: where Destiny is live, and what people in chat are watching. */
 void Streams::embeds(const std::string& text) {
     if (text.find(":streamInfo\"") != std::string::npos) {
         const Json json = Json::parse(text);
@@ -213,6 +215,10 @@ void Streams::retry(unsigned asked, const std::string& why) {
     linger(std::min(30, 5 << std::min(failures++, 3)), asked);
 }
 
+/**
+ * Goes on for as long as the app runs. Each round finds out where the chosen stream is, picks the size, starts the player and
+ * watches over it. Then it begins again, because the stream ended or something else was chosen.
+ */
 void Streams::follow() {
     Kept kept;
     while (!stopping) {

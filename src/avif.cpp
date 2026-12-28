@@ -1,3 +1,4 @@
+// Takes an AVIF picture file apart, so that dav1d can unpack the AV1 pictures inside it.
 #include "avif.h"
 #include <algorithm>
 #include <cstdint>

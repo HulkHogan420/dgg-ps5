@@ -83,6 +83,10 @@ void App::diagnose(Uint32 now) {
 }
 #endif
 
+/**
+ * Finds the app's folder, then opens the log, screen, sound, controller, fonts and network, and hands over to App.
+ * Each STEP is written down in a test copy, to see how far it came.
+ */
 int main(int argc, char** argv) {
     // The app's own folder: given by the launcher, where we were started, or the usual place.
     // Some launchers put it first in the list and others second.

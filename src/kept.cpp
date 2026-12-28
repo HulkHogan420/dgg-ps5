@@ -1,3 +1,4 @@
+// Reads and writes the small files that kept.h describes.
 #include "kept.h"
 #include <sys/stat.h>
 #include <cstdio>

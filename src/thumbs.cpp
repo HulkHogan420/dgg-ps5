@@ -1,3 +1,4 @@
+// Fetches the little pictures of streams and makes them all the same size.
 #include "thumbs.h"
 #include <algorithm>
 #include <chrono>
@@ -12,6 +13,7 @@ static long long seconds() {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
+/** Fetches the pictures that are waited for, one at a time, until stop(). */
 void Thumbs::start() {
     thread = std::thread([this] {
         while (true) {
@@ -46,6 +48,7 @@ void Thumbs::stop() {
     if (thread.joinable()) thread.join();
 }
 
+/** The picture if it is there, or nothing yet. Asks for it again when it is over a minute old, and forgets old ones. */
 std::shared_ptr<const Thumbs::Dots> Thumbs::get(const std::string& url) {
     if (url.compare(0, 8, "https://") || url.size() > 2000) return nullptr;
     std::lock_guard<std::mutex> hold(lock);
@@ -60,6 +63,7 @@ std::shared_ptr<const Thumbs::Dots> Thumbs::get(const std::string& url) {
     return entry.dots;
 }
 
+/** Unpacks a JPEG, PNG or WebP and makes it [WIDE] by [HIGH]. Nothing if it can't be opened. */
 std::shared_ptr<const Thumbs::Dots> Thumbs::open(const std::string& file) {
     auto starts = [&](const char* s, size_t n) { return file.size() > 16 && !file.compare(0, n, s, n); };
     AVCodecID kind = starts("\xFF\xD8", 2) ? AV_CODEC_ID_MJPEG : starts("\x89PNG", 4) ? AV_CODEC_ID_PNG : starts("RIFF", 4) ? AV_CODEC_ID_WEBP : AV_CODEC_ID_NONE;
