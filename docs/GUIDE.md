@@ -79,6 +79,23 @@ The key is saved on the PS5 in a file called `login`, in `/download0` or the app
 - Deleting the key on destiny.gg stops it working.
 - **Log out** on the keyboard deletes the file.
 
+## Where things are
+
+All in `src`:
+
+| Files | What they do |
+|---|---|
+| `main`, `app` | Start everything and keep it going |
+| `buttons`, `screens` | What the controller does, and what is drawn |
+| `column.h`, `text`, `keyboard.h` | The chat column, letters and the keyboard |
+| `chat`, `events` | Chat: sending and remembering, and understanding what arrives |
+| `streams`, `sites` | Following a stream, and what each site says about one |
+| `player` | Video and sound |
+| `emotes`, `avif`, `thumbs` | Pictures |
+| `phone` | The page for logging in, and streams sent from a phone |
+| `net`, `json` | The internet, and reading what sites answer |
+| `kept` | Settings and lists saved on the PS5 |
+
 ## Building
 
 | Command | What it makes |
@@ -88,6 +105,7 @@ The key is saved on the PS5 in a file called `login`, in `/download0` or the app
 | `tools/pack.sh` | Packs that app and the licences into `dist/PPSA93947.zip` |
 | `tools/build.sh` | A version for the websrv launcher |
 | `tools/build.sh laptop` | A copy for testing on this computer |
+| `tests/run.sh` | Builds that copy and runs the tests |
 
 These need to be in folders beside this one:
 

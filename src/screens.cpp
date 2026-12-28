@@ -202,7 +202,8 @@ void App::drawStreams(Canvas& stage, int wide) {
         text.draw(stage, tx, at + 12, text.fit(c.name, 32, room - end - 24, true), 32, on ? BACK : c.playable() ? WHITE : QUIET, true);
         text.draw(stage, tx, at + 58, text.fit(c.title, 25, room), 25, on ? BACK : WHITE);
         std::string site = c.site();
-        std::string facts = !c.live ? (c.platform == "youtube" ? "YouTube video, not live" : "Offline") : (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
+        std::string facts = c.platform == "youtube" ? "YouTube video, not live" : "Offline";
+        if (c.live) facts = (playing ? "Playing now   " : "") + (c.viewers ? grouped(c.viewers) + " watching on " : std::string()) + site + (c.playable() ? "" : "   (can't play here yet)");
         text.draw(stage, tx, at + 98, facts, 23, on ? BACK : QUIET);
     }
     text.draw(stage, x + 36, y + tall - 54, "✕ Watch     ○ Close", 24, QUIET);
@@ -238,7 +239,12 @@ void App::drawTalks(Canvas& stage, int wide) {
         if (at + one > end) break;
         stage.rounded(x + 24, at, wideCard - 48, one, 14, i == choice ? MINE : CARD);
         if (i == choice) stage.rounded(x + 24, at, 8, one, 4, ACCENT);
-        std::string note = names ? ago(mentions[mentions.size() - 1 - size_t(i)]->when) : ago(talks[size_t(i)].lines.empty() ? 0 : talks[size_t(i)].lines.back().when) + (talks[size_t(i)].unread ? "     " + std::to_string(talks[size_t(i)].unread) + " new" : "");
+        std::string note;
+        if (names) note = ago(mentions[mentions.size() - 1 - size_t(i)]->when);
+        else {
+            const Talk& t = talks[size_t(i)];
+            note = ago(t.lines.empty() ? 0 : t.lines.back().when) + (t.unread ? "     " + std::to_string(t.unread) + " new" : "");
+        }
         text.draw(stage, x + 52, at + 10, note, 20, !names && talks[size_t(i)].unread ? GOLD : QUIET);
         column.block(stage, item(i), x + 52, at + 40, wideCard - 110, 3, 27);
         at += one + 10;
@@ -384,7 +390,8 @@ void App::drawPerson(Canvas& stage, int wide, int high) {
     stage.rounded(x, y, 720, tall, 24, BAR);
     text.draw(stage, x + 36, y + 24, text.fit(person.nick, 34, 648, true), 34, WHITE, true);
     const size_t slash = person.watching.find('/');
-    text.draw(stage, x + 36, y + 74, text.fit(std::string(Chat::groupName(person.group)) + (slash == std::string::npos ? "" : "     watching " + person.watching.substr(slash + 1)), 24, 648), 24, QUIET);
+    const std::string about = Chat::groupName(person.group) + (slash == std::string::npos ? "" : "     watching " + person.watching.substr(slash + 1));
+    text.draw(stage, x + 36, y + 74, text.fit(about, 24, 648), 24, QUIET);
     for (int i = 0; i < count; i++) {
         const int at = y + 128 + i * 68;
         stage.rounded(x + 24, at, 672, 60, 14, i == choice ? ACCENT : CARD);
@@ -465,7 +472,9 @@ void App::drawVoting(Canvas& stage, int wide) {
     text.draw(stage, x + 36, y + 24, poll->ended ? "POLL ENDED" : "POLL", 22, GOLD, true);
     column.block(stage, asked, x + 36, y + 62, wideCard - 72, 3, 32);
     for (int i = 0; i < count; i++) column.pollRow(stage, *poll, size_t(i), x + 24, y + 78 + question + i * step, wideCard - 48, step - 8, 28, i == choice && !poll->ended && !poll->mine);
-    text.draw(stage, x + 36, y + tall - 50, std::string(poll->ended || poll->mine || !poll->canVote ? "" : "✕ Vote     ") + "○ Close     " + grouped(poll->total) + (poll->total == 1 ? " vote" : " votes") + (poll->hidden ? "     Results come at the end" : ""), 24, QUIET);
+    const std::string help = std::string(poll->ended || poll->mine || !poll->canVote ? "" : "✕ Vote     ") + "○ Close     " +
+        grouped(poll->total) + (poll->total == 1 ? " vote" : " votes") + (poll->hidden ? "     Results come at the end" : "");
+    text.draw(stage, x + 36, y + tall - 50, help, 24, QUIET);
 }
 
 void App::drawPhone(Canvas& stage, int wide) {

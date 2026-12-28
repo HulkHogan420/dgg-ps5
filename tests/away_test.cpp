@@ -4,7 +4,8 @@
 #include <cstdlib>
 #include <thread>
 #include "../src/emotes.h"
-#include "../src/streams.cpp"
+#include "../src/net.h"
+#include "../src/sites.h"
 static int bad;
 static void check(bool good, const char* what) { std::printf("%s  %s\n", good ? "ok " : "BAD", what); bad += !good; }
 static void wait(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }

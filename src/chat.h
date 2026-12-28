@@ -143,9 +143,22 @@ public:
     std::vector<std::string> take();
 
 private:
+    // ---- events.cpp: what chat sends
     void event(const std::string& name, const std::string& data);
+    bool repeated(const std::string& id);
+    bool aboutUs(const std::string& name, const Json& json);
+    bool aboutPeople(const std::string& name, const Json& json);
+    bool aboutSpotlights(const std::string& name, const Json& json);
+    bool aboutWhispers(const std::string& name, const Json& json);
+    bool aboutPolls(const std::string& name, const Json& json);
+    void arrives(const Json& user);
+    void spoken(const Json& json, const std::string& nick, const std::string& text);
+    void supported(const std::string& name, const Json& json, const std::string& nick, const std::string& text);
+    void announced(const std::string& name, const Json& json, const std::string& nick, const std::string& text);
+    void notice(const std::string& text, Message::Kind kind = Message::Notice);
     void add(Message message);
     void hide(const std::string& nick);
+    static int groupOf(const std::vector<std::string>& features);
     void mention(const std::shared_ptr<const Message>& message, bool fresh);
     void startPoll(const Json& json);
     void endPoll(const Json& json);

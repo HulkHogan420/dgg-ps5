@@ -195,7 +195,11 @@ public:
             to.fill(left, to.h - 108, to.w - left, 108, BAR);
             to.fill(left, to.h - 108, to.w - left, 2, RAISED);
             const bool one = picked->combo == 1;
-            const std::string keys[2] = {one ? "✕ Reply   □ Whisper   △ Ignore" : "", one ? (this->people.count(small(picked->nick)) ? "R1 Stop highlighting   ○ Back" : "R1 Highlight   ○ Back") : "○ Back"};
+            std::string keys[2] = {"", "○ Back"};
+            if (one) {
+                keys[0] = "✕ Reply   □ Whisper   △ Ignore";
+                keys[1] = this->people.count(small(picked->nick)) ? "R1 Stop highlighting   ○ Back" : "R1 Highlight   ○ Back";
+            }
             for (int i = 0; i < 2; i++) {
                 int letters = 24;
                 while (letters > 15 && text.width(keys[i], letters) > room) letters--;
@@ -343,7 +347,13 @@ private:
                     x += text.width(letter, size, true);
                 }
                 add(after, WHITE, true);
-            } else add(m.nick + after, look.coloured ? Colour{look.r, look.g, look.b} : m.moderator && !look.known ? GOLD : m.subscriber && (!look.known || m.features.empty()) ? ACCENT : look.known ? WHITE : QUIET, true);
+            } else {
+                Colour paint = look.known ? WHITE : QUIET;
+                if (look.coloured) paint = {look.r, look.g, look.b};
+                else if (m.moderator && !look.known) paint = GOLD;
+                else if (m.subscriber && (!look.known || m.features.empty())) paint = ACCENT;
+                add(m.nick + after, paint, true);
+            }
             add(m.text, m.text == "<message removed>" ? QUIET : m.green ? GREEN : WHITE, false, true);
         }
     }

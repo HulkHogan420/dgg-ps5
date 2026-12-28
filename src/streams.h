@@ -1,29 +1,12 @@
 #pragma once
-#include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
-
-struct Channel {
-    std::string id, name, platform = "kick", title, picture;
-    /** People from chat watching it here, and everyone watching it. */
-    int watchers = 0, viewers = 0;
-    bool live = true;
-    /** Where it is live, if that isn't [platform]: Destiny is followed from site to site. */
-    std::string on;
-    bool playable() const { return platform == "kick" || platform == "twitch" || platform == "youtube" || platform == "linkers" || platform == "angelthump"; }
-    /** Whether the name can go into an address as it is. */
-    bool plain() const { return !id.empty() && id.size() < 65 && std::all_of(id.begin(), id.end(), [](unsigned char l) { return std::isalnum(l) || l == '_' || l == '-'; }); }
-    std::string site() const { return siteName(on.empty() ? platform : on); }
-    bool same(const std::string& site, const std::string& channel) const { return platform == site && id == channel; }
-    /** "youtube" as people write it: "YouTube". */
-    static std::string siteName(std::string platform);
-};
+#include "sites.h"
 
 /** Finds out who is live on Kick, Twitch, YouTube, linkers.ooo or AngelThump, and keeps [Player] supplied with the right video address. */
 class Streams {
@@ -61,6 +44,9 @@ public:
 
 private:
     void follow();
+    bool watchOver(unsigned asked, const std::string& on, const std::string& there);
+    void linger(int seconds, unsigned asked);
+    void retry(unsigned asked, const std::string& why);
     void update(unsigned asked, const char* status);
     void wake();
 
@@ -78,5 +64,7 @@ private:
     int limit = 1080;
     bool held = false;
     std::atomic<bool> stopping{false};
+    /** How often in a row it didn't work. Only for [follow]. */
+    int failures = 0;
     std::thread follower, lister;
 };
