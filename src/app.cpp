@@ -157,8 +157,8 @@ void App::readChat(Uint32 now) {
         tell(freshChat.trouble);
         // Gives the words back, so they needn't be written again. A whisper goes back only to its own place.
         if (!freshChat.failedTo.empty()) {
-            if (whisperTo == freshChat.failedTo) { if (keyboard.words.empty()) keyboard.words = freshChat.failedText; }
-            else if (whisperDrafts[freshChat.failedTo].empty()) whisperDrafts[freshChat.failedTo] = freshChat.failedText;
+            if (small(whisperTo) == small(freshChat.failedTo)) { if (keyboard.words.empty()) keyboard.words = freshChat.failedText; }
+            else if (std::string& draft = whisperDrafts[small(freshChat.failedTo)]; draft.empty()) draft = freshChat.failedText;
         } else if (!sentLast.empty() && sentLast == freshChat.said) {
             std::string& draft = whisperTo.empty() ? keyboard.words : chatDraft;
             if (draft.empty()) draft = sentLast;
@@ -220,7 +220,7 @@ void App::readTalks(Uint32 now) {
     if (!talkOn.empty()) for (size_t i = 0; i < talks.size(); i++) if (talks[i].nick == talkOn) choice = int(i);
     if (panel == TALK) chat.read(talkWith);
     unsigned waitingNow = unsigned(unread());
-    if (waitingNow > whispersKnown && !talks.empty() && panel != TALKS && !(panel == TALK && talks[0].nick == talkWith) && look.popups) {
+    if (waitingNow > whispersKnown && !talks.empty() && panel != TALKS && !(panel == TALK && small(talks[0].nick) == small(talkWith)) && look.popups) {
         // Others in the room can see the TV, so only the name is shown.
         popup.title = "Whisper from " + talks[0].nick;
         popup.from = talks[0].nick;

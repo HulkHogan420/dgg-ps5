@@ -23,9 +23,9 @@ int main() {
 
     // What is written goes where it was meant to.
     check(c.write("hello") == "" && c.take() == Out{R"(MSG {"data":"hello"})"}, "a message goes to chat");
-    for (const char* w : {"/w Bob the secret", "/W @Bob the secret", "/whisper  Bob  the secret", "/msg Bob the secret", "/tell Bob the secret"})
+    for (const char* w : {"/w Bob the secret", "/W @Bob the secret", "/whisper  Bob  the secret", "/msg Bob the secret", "/tell Bob the secret", " /w Bob the secret", "   /W Bob the secret", "\t/msg Bob the secret"})
         check(c.write(w) == "" && c.take() == Out{R"(PRIVMSG {"nick":"Bob","data":"the secret"})"}, w);
-    for (const char* w : {"/r the secret", "/w", "/w ", "/w Bob", "/w Bob ", "/reply the secret", "/wBob the secret", "/w B\"ob secret", "/w 4UM me", "/ignore", "/ignore ", "/ignore Bob now", "/ignore 4um", "/ignore B\"ob", "/unignore Bob"})
+    for (const char* w : {"/r the secret", "/w", "/w ", "/w Bob", "/w Bob ", "/reply the secret", "/wBob the secret", "/w B\"ob secret", "/w 4UM me", "/ignore", "/ignore ", "/ignore Bob now", "/ignore 4um", "/ignore B\"ob", "/unignore Bob", " /r the secret", " /w Bob", " /ignore 4um", " "})
         check(c.write(w) != "" && c.take().empty(), w);
     check(c.write("/me waves") == "" && c.take() == Out{R"(MSG {"data":"/me waves"})"}, "/me still works");
     c.write("a \"quoted\" \\ thing"); check(c.take() == Out{R"(MSG {"data":"a \"quoted\" \\ thing"})"}, "quotation marks can't change what is sent");
@@ -49,6 +49,11 @@ int main() {
     see(); check(v.mentions.size() == 2 && v.mentioned == 1, "others saying our name count, we don't");
     c.line(R"(MUTE {"nick":"Bot","data":"bob","duration":60,"timestamp":202})");
     see(); check(v.mentions.back()->text == "<message removed>", "a removed message is removed there too");
+
+    c.filter(true, false); see(); { const unsigned before = v.mentioned; const size_t shown = v.mentions.size();
+    c.line(R"(MSG {"nick":"Bob","data":"4um look nsfw","timestamp":203})"); see();
+    check(v.mentioned == before && v.mentions.size() == shown, "a hidden mention isn't counted"); }
+    c.filter(false, false);
 
     // Ignoring.
     {

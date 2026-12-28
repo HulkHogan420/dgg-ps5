@@ -165,6 +165,7 @@ private:
     std::string offeredFor;
     // Whispers: who the keyboard is writing to, or empty for chat, and what was begun for each.
     std::string whisperTo, talkWith, chatDraft;
+    /** By the name in small letters, as it can be written both ways. */
     std::map<std::string, std::string> whisperDrafts;
     std::vector<Talk> talks;
     unsigned talksVersion = 0, thumbsDrawn = 0, listDrawn = 0, mentionsKnown = 0, mentionsRead = 0, troublesKnown = 0, whispersKnown = 0;

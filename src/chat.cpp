@@ -123,7 +123,9 @@ std::vector<std::string> Chat::take() {
     return now;
 }
 
-std::string Chat::write(const std::string& text) {
+std::string Chat::write(const std::string& written) {
+    // With a space before it, "/w name" would otherwise go to everyone.
+    const std::string text = written.substr(std::min(written.find_first_not_of(" \t\r\n"), written.size()));
     if (text.size() > 1 && text[0] == '/' && std::isalpha(static_cast<unsigned char>(text[1]))) {
         size_t space = text.find(' ');
         std::string command = lower(text.substr(0, space));
@@ -406,7 +408,8 @@ void Chat::mention(const std::shared_ptr<const Message>& message, bool fresh) {
     for (const auto& old : named) if (old->id == message->id) return;
     named.push_back(message);
     if (named.size() > 50) named.pop_front();
-    if (fresh) mentioned++;
+    // A hidden one has nothing to show.
+    if (fresh && !skips(*message)) mentioned++;
 }
 
 std::vector<std::string> Chat::names(const std::string& start, size_t most) {

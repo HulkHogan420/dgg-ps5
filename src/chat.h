@@ -104,7 +104,7 @@ public:
     bool say(const std::string& text);
 
     /** Sends what was written: a message, or a whisper if it begins with "/w name". Gives what went wrong, or nothing. */
-    std::string write(const std::string& text);
+    std::string write(const std::string& written);
     std::string whisper(const std::string& nick, const std::string& text);
     /** Votes for an option, counted from 0. Gives what went wrong, or nothing. */
     std::string vote(size_t option);

@@ -28,7 +28,7 @@ void App::showPanel(Panel next) {
     if ((next == PHONE) != (panel == PHONE)) phone.panel(next == PHONE);
     if (panel == WRITING && next != WRITING && !whisperTo.empty()) {
         // What was meant for one person must never be left where chat's words go.
-        whisperDrafts[whisperTo] = keyboard.words;
+        whisperDrafts[small(whisperTo)] = keyboard.words;
         keyboard.words = chatDraft;
         chatDraft.clear();
         whisperTo.clear();
@@ -42,7 +42,7 @@ void App::showPanel(Panel next) {
     if (next == MENTIONS) mentionsRead = mentionsKnown;
     if (next == TALK) chat.read(talkWith);
     // The card in the corner has done its work once that whisper is on screen.
-    if (!popup.from.empty() && (next == TALKS || (next == TALK && popup.from == talkWith))) { popup.until = 0; popup.from.clear(); }
+    if (!popup.from.empty() && (next == TALKS || (next == TALK && small(popup.from) == small(talkWith)))) { popup.until = 0; popup.from.clear(); }
     if (next == STREAMS) channels = streams.list();
     again = true;
 }
@@ -52,7 +52,7 @@ void App::whisper(const std::string& nick) {
     if (login != Chat::View::In) { showPanel(PHONE); return; }
     showPanel(WRITING);
     chatDraft = keyboard.words;
-    keyboard.words = whisperDrafts[nick];
+    keyboard.words = whisperDrafts[small(nick)];
     whisperTo = nick;
 }
 
@@ -234,10 +234,14 @@ void App::controls(Uint32 now) {
                 if (SDL_Joystick* gone = SDL_JoystickFromInstanceID(event.jdevice.which)) SDL_JoystickClose(gone);
                 direction = stick = lean = 0;
                 break;
-            case SDL_JOYBUTTONDOWN:
-                press(event.jbutton.button);
-                if (event.jbutton.button == UP || event.jbutton.button == DOWN || ((panel == WRITING || panel == EMOTES) && (event.jbutton.button == LEFT || event.jbutton.button == RIGHT || event.jbutton.button == SQUARE))) { direction = event.jbutton.button; held = now + 350; }
+            case SDL_JOYBUTTONDOWN: {
+                const int button = event.jbutton.button;
+                // Asked before the press, so the □ that opens the keyboard doesn't go on to delete there.
+                const bool typing = panel == WRITING || seeking, across = (typing || panel == EMOTES) && (button == LEFT || button == RIGHT);
+                press(button);
+                if (button == UP || button == DOWN || across || (typing && button == SQUARE)) { direction = button; held = now + 350; }
                 break;
+            }
             case SDL_JOYBUTTONUP: if (event.jbutton.button == direction) direction = 0; break;
             case SDL_JOYAXISMOTION:
                 // The left stick works like the arrows, in menus and on the keyboard.
@@ -254,6 +258,8 @@ void App::controls(Uint32 now) {
     }
     // Held left, right and delete only repeat on the keyboard: elsewhere they'd skip channels.
     if (direction != UP && direction != DOWN && panel != WRITING && panel != EMOTES && !seeking) direction = 0;
+    // On the list of emotes it is the star, which would go on and off.
+    if (direction == SQUARE && panel != WRITING && !seeking) direction = 0;
     if (direction && SDL_TICKS_PASSED(now, held)) { press(direction); held = now + (panel == NOTHING ? 60 : 110); }
     if (stick && chatOn && now - scrolledAt >= 16) {
         column.move(-stick * 30 / 32768);
@@ -556,6 +562,8 @@ void App::pressWriting(int button) {
             switch (keyboard.press()) {
                 case Keyboard::Send:
                     if (keyboard.words.find_first_not_of(' ') == std::string::npos) break;
+                    // The same words as chat gets, so they can be given back if it refuses them.
+                    if (whisperTo.empty()) keyboard.words.erase(0, keyboard.words.find_first_not_of(' '));
                     if (std::string wrong = whisperTo.empty() ? chat.write(keyboard.words) : chat.whisper(whisperTo, keyboard.words); !wrong.empty()) { tell(wrong); break; }
                     if (whisperTo.empty()) sentLast = keyboard.words;
                     keyboard.words.clear();

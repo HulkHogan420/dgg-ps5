@@ -250,7 +250,7 @@ void App::drawTalk(Canvas& stage, int wide) {
     stage.rounded(x, y, wideCard, tall, 24, BAR);
     text.draw(stage, x + 36, y + 24, "Whispers with " + talkWith, 34, WHITE, true);
     const Talk* with = nullptr;
-    for (const Talk& t : talks) if (t.nick == talkWith) with = &t;
+    for (const Talk& t : talks) if (small(t.nick) == small(talkWith)) with = &t;
     int at = y + tall - 80;
     for (size_t i = with ? with->lines.size() : 0; i-- > 0;) {
         const Whisper& w = with->lines[i];
