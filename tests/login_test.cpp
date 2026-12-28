@@ -23,7 +23,7 @@ int main() {
     phone.onState = [&] { return how; };
     auto cookieOf = [](const std::string& answer) { size_t at = answer.find("dgg_tv="); return at == std::string::npos ? std::string() : answer.substr(at + 7, answer.find(';', at) - at - 7); };
     check(has(phone.answer(post("/pair", "code=")), "403"), "closed panel: an empty code opens nothing");
-    phone.panel(true);
+    phone.panel(Phone::Login);
     std::string code = phone.view().code;
     check(code.size() == 6 && !phone.view().address.empty(), "has an address and a 6 digit code");
     std::string wrong = code == "000000" ? "000001" : "000000";
@@ -52,10 +52,10 @@ int main() {
     auto opens = [&] { int file = socket(AF_INET, SOCK_STREAM, 0); sockaddr_in at{}; at.sin_family = AF_INET; at.sin_port = htons(8420); at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         bool good = connect(file, reinterpret_cast<sockaddr*>(&at), sizeof at) == 0; close(file); return good; };
     check(opens(), "the page is there while the panel is open");
-    phone.panel(false);
+    phone.panel(Phone::Closed);
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     check(!opens() && phone.view().code.empty() && has(phone.answer(get("/state", cookie)), "401"), "closing the panel closes the page and forgets the device");
-    phone.panel(true); phone.panel(false); phone.panel(true);
+    phone.panel(Phone::Login); phone.panel(Phone::Closed); phone.panel(Phone::Login);
     check(opens() && has(phone.answer(get("/state", cookie)), "401"), "it opens again, for new devices only");
     phone.stop();
     check(!Chat::plausible("abc") && !Chat::plausible("aaaaaaaaaaaaaaaaaaaa\r\nX: y") && Chat::plausible(std::string(64, 'a')), "only letters and digits count as a key");

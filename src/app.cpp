@@ -44,6 +44,18 @@ void App::start(const std::string& assets, const char* channel) {
         const int now = loginNow;
         return now == Chat::View::In ? "in" : now == Chat::View::Checking ? "checking" : now == Chat::View::Refused ? "refused" : "out";
     };
+    phone.onPlay = [&](const std::string& site, const std::string& name) -> std::string {
+        Channel wanted;
+        wanted.platform = site;
+        wanted.id = wanted.name = name;
+        if (!wanted.plain()) return "DGG on the PS5 doesn't understand that.";
+        if (!wanted.playable()) return "DGG on the PS5 can't play that one.";
+        std::lock_guard<std::mutex> hold(freshLock);
+        freshStream = wanted;
+        return "";
+    };
+    phone.onPaired = [&](const std::string& secret) { if (!keep(folder, "remote", secret)) logLine("The connected phone is remembered only until DGG closes"); };
+    if (const std::string kept = recall(folder, "remote"); !kept.empty()) phone.remember(kept);
     // Version 1.6 and before kept a secret for devices that could chat.
     keep(folder, "phone", "");
     STEP("streams");
@@ -114,6 +126,8 @@ void App::news(Uint32 now) {
     }
     if (popup.until && now >= popup.until) { popup.until = 0; popup.message = nullptr; again = true; }
     refreshStreams();
+    sentStream(now);
+    arrival(now);
     if (thumbs.version() != thumbsDrawn) { thumbsDrawn = thumbs.version(); if (panel == STREAMS) again = true; }
     if (poll && !poll->ended && Chat::clockNow() / 1000 != pollSecond) { pollSecond = Chat::clockNow() / 1000; again = columnAgain = true; }
     if (const bool was = show.live; streams.changed(showVersion, show)) {
@@ -174,7 +188,9 @@ void App::readChat(Uint32 now) {
         // With chat on screen it is highlighted there already.
         if (look.popups && !chatOn && !mentions.empty()) { popup.title = "Your name in chat"; popup.from.clear(); popup.message = mentions.back(); popup.until = now + 8000; }
     }
-    if (freshChat.poll && !freshChat.poll->ended && (!poll || poll->question != freshChat.poll->question || poll->ended) && look.popups && !chatOn) {
+    const bool freshPoll = freshChat.poll && !freshChat.poll->ended && (freshChat.poll->question != pollKnown || std::llabs(freshChat.poll->ends - pollEnds) > 10000);
+    if (freshPoll) { pollKnown = freshChat.poll->question; pollEnds = freshChat.poll->ends; }
+    if (freshPoll && look.popups && !chatOn) {
         auto about = std::make_shared<Message>();
         about->kind = Message::Notice;
         about->text = freshChat.poll->question;
@@ -281,6 +297,38 @@ void App::refreshStreams() {
         for (size_t i = 0; i < channels.size(); i++) if (channels[i].same(on.platform, on.id)) choice = int(i);
         again = true;
     }
+}
+
+/** Plays what a connected phone chose. */
+void App::sentStream(Uint32 now) {
+    Channel wanted;
+    { std::lock_guard<std::mutex> hold(freshLock); std::swap(wanted, freshStream); }
+    if (wanted.id.empty()) return;
+    // The list knows it by its proper name.
+    for (const Channel& c : streams.list()) if (c.same(wanted.platform, wanted.id)) wanted = c;
+    paused = false;
+    streams.choose(wanted);
+    if (panel == STREAMS || panel == QUALITY || panel == REMOTE) showPanel(NOTHING);
+    infoUntil = now + 6000;
+    tell("From your phone: " + wanted.name);
+}
+
+/** Says when Destiny goes live, unless he is on already. */
+void App::arrival(Uint32 now) {
+    if (streams.arrivals() == arrivalsKnown) return;
+    arrivalsKnown = streams.arrivals();
+    if (!look.popups || (show.platform == "kick" && show.channel == "destiny")) return;
+    popup.title = LIVE_NOW;
+    popup.from.clear();
+    popup.message = nullptr;
+    for (const Channel& c : streams.list()) if (c.same("kick", "destiny") && !c.title.empty()) {
+        auto about = std::make_shared<Message>();
+        about->kind = Message::Notice;
+        about->text = c.title;
+        popup.message = about;
+    }
+    popup.until = now + 12000;
+    again = true;
 }
 
 /** What the keyboard suggests for the word being written. */

@@ -80,6 +80,16 @@ You can watch and read chat without logging in. To write:
 > [!IMPORTANT]
 > The key is stored on the PS5, where anyone who can reach its open FTP server can read it. Only use DGG on a home network you trust. [More about the login key](docs/GUIDE.md#the-login-key).
 
+## Play from your phone
+
+[DGG for Android](https://github.com/HulkHogan420/dgg-app) can send streams to the TV while DGG is open here.
+
+1. On the PS5, press **L1** and choose **Play from your phone**.
+2. On the phone, open **You**, then **Play on PS5**, and type the address and code from the TV.
+3. In the phone's **Streams** tab, hold a stream and choose **Play on PS5**.
+
+You only need the code once. The phone can choose what plays and nothing else. △ on that screen forgets every phone.
+
 ## Not possible yet
 
 - YouTube videos that aren't live can't be played. Live ones can, but YouTube sometimes asks for proof that you're not a bot, and then DGG has to try again later.

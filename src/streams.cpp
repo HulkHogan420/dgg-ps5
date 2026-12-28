@@ -369,7 +369,13 @@ void Streams::embeds(const std::string& text) {
         const Json& now = sites[on.c_str()];
         std::lock_guard<std::mutex> hold(lock);
         destiny.on = on;
-        destiny.live = now["live"].yes();
+        const bool was = destiny.live, live = now["live"].yes();
+        const auto clock = std::chrono::steady_clock::now();
+        // A short break, such as a move to another site, is no news.
+        if (heard && !was && live && (offlineSince == std::chrono::steady_clock::time_point() || clock - offlineSince > std::chrono::minutes(5))) arrived++;
+        if (heard && was && !live) offlineSince = clock;
+        heard = true;
+        destiny.live = live;
         destiny.viewers = int(now["viewers"].num());
         destiny.title = destiny.live ? now["status_text"].str() : "";
         destiny.picture = destiny.live ? now["preview"].str() : "";
@@ -389,8 +395,7 @@ void Streams::embeds(const std::string& text) {
         c.id = item["id"].str();
         c.platform = item["platform"].str();
         c.watchers = int(item["count"].num());
-        bool plain = !c.id.empty() && c.id.size() < 65 && std::all_of(c.id.begin(), c.id.end(), [](unsigned char l) { return std::isalnum(l) || l == '_' || l == '-'; });
-        if (!plain || c.platform.empty() || found.size() >= 50) continue;
+        if (!c.plain() || c.platform.empty() || found.size() >= 50) continue;
         if (c.same("kick", "destiny")) { watching = c.watchers; continue; }
         const Json& about = item["mediaItem"]["metadata"];
         c.name = about["displayName"].str(c.id);
@@ -443,14 +448,15 @@ void Streams::follow() {
         // What is really played, which can be elsewhere for Destiny.
         std::string on = platform, there = channel;
         About now;
-        if (!kept.empty() && keptOn == "youtube") {
+        const bool video = !kept.empty() && keptOn == "youtube";
+        if (!video || destinys) now = ask(platform, channel, kept.empty());
+        if (video && !now.live) {
             now = keptAbout;
             on = keptOn;
             there = keptThere;
-        } else {
-            now = ask(platform, channel, kept.empty());
-            if (destinys && !now.live) seekDestiny(now, on, there);
-        }
+        } else if (destinys && !now.live) seekDestiny(now, on, there);
+        // Destiny has moved, so what was kept is the old place's video.
+        if (on != keptOn || there != keptThere) kept.clear();
         const std::string site = Channel::siteName(on);
         if (now.answer != About::Known) {
             update(asked, (now.answer == About::Missing ? "There is no such channel on " + site : "Can't reach " + site + ". Trying again...").c_str());

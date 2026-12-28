@@ -25,7 +25,7 @@ void App::relight() {
 }
 
 void App::showPanel(Panel next) {
-    if ((next == PHONE) != (panel == PHONE)) phone.panel(next == PHONE);
+    if (next != panel && (next == PHONE || next == REMOTE || panel == PHONE || panel == REMOTE)) phone.panel(next == PHONE ? Phone::Login : next == REMOTE ? Phone::Remote : Phone::Closed);
     if (panel == WRITING && next != WRITING && !whisperTo.empty()) {
         // What was meant for one person must never be left where chat's words go.
         whisperDrafts[small(whisperTo)] = keyboard.words;
@@ -85,6 +85,7 @@ std::vector<std::pair<App::Panel, std::string>> App::menu() const {
     if (!ignored.empty()) all.push_back({IGNORED, "Ignored people   " + std::to_string(ignored.size())});
     all.push_back({SETTINGS, "Chat settings"});
     all.push_back({QUALITY, "Picture quality"});
+    all.push_back({REMOTE, "Play from your phone"});
     if (login != Chat::View::In) all.push_back({PHONE, "Log in"});
     return all;
 }
@@ -300,7 +301,21 @@ void App::press(int button) {
             quitUntil = now + 4000;
             break;
         case UP: if (chatOn) openPicking(); break;
-        case LEFT: case RIGHT: openStreams(); break;
+        case LEFT:
+            if (popup.until && popup.title == LIVE_NOW) {
+                Channel destiny;
+                destiny.id = "destiny";
+                destiny.name = "Destiny";
+                popup.until = 0;
+                popup.message = nullptr;
+                paused = false;
+                streams.choose(destiny);
+                infoUntil = now + 6000;
+                break;
+            }
+            openStreams();
+            break;
+        case RIGHT: openStreams(); break;
     }
 }
 
@@ -319,6 +334,12 @@ void App::pressPanel(int button) {
     }
     switch (panel) {
         case MENU: pressMenu(button); break;
+        case REMOTE:
+            if (button != TRIANGLE || !phone.paired()) break;
+            phone.remember("");
+            keep(folder, "remote", "");
+            tell("No phone can choose what plays now");
+            break;
         case STREAMS: pressStreams(button); break;
         case PICKING: pressPicking(button); break;
         case PERSON: pressPerson(button); break;

@@ -1,5 +1,8 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <string>
@@ -14,6 +17,8 @@ struct Channel {
     /** Where it is live, if that isn't [platform]: Destiny is followed from site to site. */
     std::string on;
     bool playable() const { return platform == "kick" || platform == "twitch" || platform == "youtube" || platform == "linkers" || platform == "angelthump"; }
+    /** Whether the name can go into an address as it is. */
+    bool plain() const { return !id.empty() && id.size() < 65 && std::all_of(id.begin(), id.end(), [](unsigned char l) { return std::isalnum(l) || l == '_' || l == '-'; }); }
     std::string site() const { return siteName(on.empty() ? platform : on); }
     bool same(const std::string& site, const std::string& channel) const { return platform == site && id == channel; }
     /** "youtube" as people write it: "YouTube". */
@@ -41,6 +46,8 @@ public:
     std::vector<Channel> list();
     /** Goes up when the list changes. */
     unsigned listVersion() const { return listed; }
+    /** Goes up when Destiny goes live after being offline for a while. */
+    unsigned arrivals() const { return arrived; }
     void choose(const Channel& next);
     /** Uses the biggest picture that is no taller than this. */
     void quality(int height);
@@ -63,7 +70,10 @@ private:
     View view;
     std::vector<Channel> channels;
     Channel destiny;
-    std::atomic<unsigned> listed{1};
+    std::atomic<unsigned> listed{1}, arrived{0};
+    /** Whether the site has said yet if Destiny is live, and since when he isn't. */
+    bool heard = false;
+    std::chrono::steady_clock::time_point offlineSince{};
     unsigned version = 1, wish = 1;
     int limit = 1080;
     bool held = false;

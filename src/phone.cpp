@@ -51,17 +51,75 @@ Phone::View Phone::view() {
     return show;
 }
 
-void Phone::panel(bool open) {
-    // Closing needn't wait for the thread, but opening again must.
-    if (!open) stopping = true;
-    else { stop(); listen(); }
-    std::lock_guard<std::mutex> hold(lock);
-    show = View();
-    secret.clear();
-    if (!open) return;
-    renew();
+void Phone::panel(Panel next) {
+    bool needed;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        mode = next;
+        show = View();
+        secret.clear();
+        if (next != Closed) renew();
+        needed = next != Closed || !remote.empty();
+    }
+    attend(needed);
+    if (next == Closed) return;
     std::string address = ownAddress();
+    std::lock_guard<std::mutex> hold(lock);
     if (thread.joinable() && !address.empty()) show.address = address + ":" + std::to_string(PORT);
+}
+
+void Phone::remember(const std::string& kept) {
+    bool needed;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        remote = kept;
+        show.joined = false;
+        needed = mode != Closed || !remote.empty();
+    }
+    attend(needed);
+}
+
+bool Phone::paired() {
+    std::lock_guard<std::mutex> hold(lock);
+    return !remote.empty();
+}
+
+/** Answers the door only while there is someone to answer. */
+void Phone::attend(bool needed) {
+    // Closing needn't wait for the thread, but opening again must.
+    if (!needed) { stopping = true; return; }
+    if (thread.joinable() && !stopping) return;
+    stop();
+    listen();
+}
+
+/** Whether both are the same. Takes equally long however much of a guess is right. */
+static bool matches(const std::string& given, const std::string& right) {
+    if (right.empty() || given.size() != right.size()) return false;
+    unsigned different = 0;
+    for (size_t i = 0; i < right.size(); i++) different |= unsigned(given[i] ^ right[i]);
+    return !different;
+}
+
+static std::string newSecret() {
+    std::random_device dice;
+    std::string secret;
+    for (int i = 0; i < 32; i++) secret += "0123456789abcdef"[dice() % 16];
+    return secret;
+}
+
+/** What is wrong with a code, or nothing if it lets a device in. Call while holding the lock. */
+std::string Phone::wrongCode(const std::string& given, Panel at) {
+    if (mode != at || show.code.empty()) return at == Login ? "First open the login screen on the TV." : "First open \"Play from your phone\" in the menu on the TV.";
+    if (given != show.code) {
+        // Nobody gets to try them all.
+        if (++wrong < 5) return "That's not the code on the TV.";
+        renew();
+        return "Too many tries. There's a new code on the TV.";
+    }
+    wrong = 0;
+    show.joined = true;
+    return "";
 }
 
 int Phone::openDoor() {
@@ -187,10 +245,7 @@ bool Phone::known(const std::string& head) {
         std::string line = head.substr(at + 9, head.find("\r\n", at + 2) - at - 9);
         size_t found = line.find("dgg_tv=");
         if (found == std::string::npos || line.size() - found - 7 < secret.size()) return false;
-        // Takes equally long however much of a guess is right.
-        unsigned different = 0;
-        for (size_t i = 0; i < secret.size(); i++) different |= unsigned(line[found + 7 + i] ^ secret[i]);
-        return !different;
+        return matches(line.substr(found + 7, secret.size()), secret);
     }
     return false;
 }
@@ -209,7 +264,9 @@ std::string Phone::answer(const std::string& request) {
             "Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'\r\n" + extra + "\r\n" + body;
     };
     const char* plain = "text/plain";
-    if (method == "GET") {
+    bool page;
+    { std::lock_guard<std::mutex> hold(lock); page = mode == Login; }
+    if (method == "GET" && page) {
         if (path == "/") return reply("200 OK", "text/html", PAGE_HTML);
         if (path == "/app.css") return reply("200 OK", "text/css", PAGE_CSS);
         if (path == "/app.js") return reply("200 OK", "text/javascript", PAGE_JS);
@@ -220,21 +277,30 @@ std::string Phone::answer(const std::string& request) {
     if (method == "POST" && path == "/pair") {
         std::string given = field(form, "code");
         std::lock_guard<std::mutex> hold(lock);
-        if (show.code.empty()) return reply("403 Forbidden", plain, "First open the login screen on the TV.");
-        if (given != show.code) {
-            // Nobody gets to try them all.
-            if (++wrong < 5) return reply("403 Forbidden", plain, "That's not the code on the TV.");
-            renew();
-            return reply("403 Forbidden", plain, "Too many tries. There's a new code on the TV.");
-        }
-        wrong = 0;
-        show.joined = true;
-        if (secret.empty()) {
-            std::random_device dice;
-            for (int i = 0; i < 32; i++) secret += "0123456789abcdef"[dice() % 16];
-        }
+        if (const std::string trouble = wrongCode(given, Login); !trouble.empty()) return reply("403 Forbidden", plain, trouble);
+        if (secret.empty()) secret = newSecret();
         std::string cookie = "Set-Cookie: dgg_tv=" + secret + "; HttpOnly; SameSite=Strict; Path=/\r\n";
         return reply("200 OK", plain, "ok", cookie);
+    }
+    // DGG on a phone, which isn't a browser and has a secret of its own. It can't reach anything about the login.
+    if (method == "POST" && path == "/remote/pair") {
+        std::string given = field(form, "code"), fresh;
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (const std::string trouble = wrongCode(given, Remote); !trouble.empty()) return reply("403 Forbidden", plain, trouble);
+            if (remote.empty()) remote = newSecret();
+            fresh = remote;
+        }
+        if (onPaired) onPaired(fresh);
+        return reply("200 OK", plain, fresh);
+    }
+    if (method == "POST" && path == "/remote/play") {
+        {
+            std::lock_guard<std::mutex> hold(lock);
+            if (!matches(field(form, "secret"), remote)) return reply("401 Unauthorized", plain, "This phone isn't connected to the PS5 any more.");
+        }
+        std::string trouble = onPlay ? onPlay(field(form, "site"), field(form, "name")) : "Not now.";
+        return trouble.empty() ? reply("200 OK", plain, "ok") : reply("409 Conflict", plain, trouble);
     }
     {
         std::lock_guard<std::mutex> hold(lock);

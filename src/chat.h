@@ -137,6 +137,8 @@ public:
 
     /** For tests too. */
     void line(const std::string& line);
+    /** The connection to chat is gone. */
+    void lost();
     /** Takes what is ready to be sent. */
     std::vector<std::string> take();
 
@@ -183,6 +185,8 @@ private:
     std::string failedTo, failedText;
     /** What was sent last, as a refusal doesn't say what it is about. */
     enum Sent { Nothing, Words, Whispered, Voted } last = Nothing;
+    /** When we last sent a message, on the [clockNow] clock. */
+    long long saidAt = 0;
     View::Login state = View::Out;
     std::vector<std::string> outgoing;
     bool renew = false;

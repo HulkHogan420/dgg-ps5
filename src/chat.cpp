@@ -39,18 +39,7 @@ void Chat::start() {
             if (pinned) { pinned = nullptr; version++; }
         };
         wire.onText = [this](const std::string& text) { line(text); };
-        wire.onClose = [this] {
-            std::lock_guard<std::mutex> hold(lock);
-            connected = false;
-            me.clear();
-            // A message that didn't get out in time is not sent later by surprise.
-            if (!outgoing.empty()) refuse("Chat disconnected, so that wasn't sent.");
-            settle();
-            outgoing.clear();
-            // A running poll is sent again after connecting.
-            if (poll && !poll->ended) poll = nullptr;
-            version++;
-        };
+        wire.onClose = [this] { lost(); };
         wire.cookie = [this] {
             std::lock_guard<std::mutex> hold(lock);
             renew = false;
@@ -72,6 +61,21 @@ void Chat::start() {
         wire.run("chat.destiny.gg", "/ws", stopping);
         socket = nullptr;
     });
+}
+
+void Chat::lost() {
+    std::lock_guard<std::mutex> hold(lock);
+    connected = false;
+    me.clear();
+    // A message that didn't get out in time is not sent later by surprise.
+    if (!outgoing.empty()) refuse("Chat disconnected, so that wasn't sent.");
+    // It went out, but chat never showed it. Older ones were most likely shown to us in another way.
+    else if (last == Words && clockNow() - saidAt < 15000) refuse("Chat disconnected, so your message may not have been sent.");
+    settle();
+    outgoing.clear();
+    // A running poll is sent again after connecting.
+    if (poll && !poll->ended) poll = nullptr;
+    version++;
 }
 
 bool Chat::plausible(const std::string& key) {
@@ -107,6 +111,7 @@ bool Chat::say(const std::string& text) {
     failedTo.clear();
     said = text;
     last = Words;
+    saidAt = clockNow();
     version++;
     outgoing.push_back("MSG {\"data\":" + Json::quote(text) + "}");
     return true;

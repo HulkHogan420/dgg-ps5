@@ -145,6 +145,7 @@ void App::drawPanel(Canvas& stage, int wide, int high, Uint32 now) {
         case VOTING: if (poll) drawVoting(stage, wide); break;
         case WRITING: keyboard.draw(stage, text, 0, H - Keyboard::HIGH, wide, whisperTo.empty() ? "Chatting as " + me : "Whisper to " + whisperTo, !whisperTo.empty(), KEYS); break;
         case PHONE: drawPhone(stage, wide); break;
+        case REMOTE: drawRemote(stage, wide); break;
         case NOTHING: case PICKING: break;
     }
 }
@@ -167,14 +168,15 @@ void App::drawQuality(Canvas& stage, int wide, int high) {
 void App::drawMenu(Canvas& stage, int wide, int high) {
     keepMenu();
     const auto items = menu();
-    int count = int(items.size()), tall = 158 + count * 68, x = (wide - 720) / 2, y = std::max(16, (high - tall) / 2);
+    // All of them together only fit a little closer to each other.
+    int count = int(items.size()), row = std::min(68, (H - 32 - 158) / count), tall = 158 + count * row, x = (wide - 720) / 2, y = std::max(16, (high - tall) / 2);
     choice = std::min(choice, count - 1);
     stage.rounded(x, y, 720, tall, 24, BAR);
     text.draw(stage, x + 36, y + 24, "Menu", 34, WHITE, true);
     for (int i = 0; i < count; i++) {
-        int at = y + 88 + i * 68;
-        stage.rounded(x + 24, at, 672, 60, 14, i == choice ? ACCENT : CARD);
-        text.draw(stage, x + 48, at + 9, items[size_t(i)].second, 30, i == choice ? BACK : WHITE, true);
+        int at = y + 88 + i * row;
+        stage.rounded(x + 24, at, 672, row - 8, 14, i == choice ? ACCENT : CARD);
+        text.draw(stage, x + 48, at + (row - 50) / 2, items[size_t(i)].second, 30, i == choice ? BACK : WHITE, true);
     }
     text.draw(stage, x + 36, y + tall - 52, "✕ Choose     ○ Close", 24, QUIET);
 }
@@ -435,7 +437,7 @@ void App::drawSettings(Canvas& stage, int wide, int high) {
         std::string value = on ? std::string("◀  ") + values[i] + "  ▶" : values[i];
         text.draw(stage, x + 772 - text.width(value, 30), at + 13, value, 30, on ? BACK : QUIET);
     }
-    text.draw(stage, x + 36, y + 88 + 8 * 76 + 6, "Pop-ups show new whispers, and your name while chat is hidden.", 23, QUIET);
+    text.draw(stage, x + 36, y + 88 + 8 * 76 + 6, "Pop-ups: whispers, Destiny going live, and your name if chat is hidden.", 23, QUIET);
     text.draw(stage, x + 36, y + tall - 50, "◀ ▶ Change     ○ Close", 24, QUIET);
 }
 
@@ -485,6 +487,26 @@ void App::drawPhone(Canvas& stage, int wide) {
         chatReady ? (page.joined ? "Connected. Waiting for your key..." : "Waiting for your phone or laptop...") : "Connecting to chat...";
     text.draw(stage, x + 48, y + 500, state, 30, in ? GREEN : WHITE, true);
     text.draw(stage, x + 48, y + 572, "○ Close", 24, QUIET);
+}
+
+/** Lets in DGG on a phone, so that it can choose what plays here. */
+void App::drawRemote(Canvas& stage, int wide) {
+    Phone::View page = phone.view();
+    int x = (wide - 1080) / 2, y = 150;
+    stage.rounded(x, y, 1080, 640, 24, BAR);
+    text.draw(stage, x + 48, y + 36, "Play from your phone", 42, WHITE, true);
+    if (page.address.empty()) text.draw(stage, x + 48, y + 130, "The PS5 couldn't get ready for your phone. Close this and try again.", 28, WHITE);
+    else {
+        text.draw(stage, x + 48, y + 116, "1   In DGG for Android on the same Wi-Fi, open You, then Play on PS5.", 28, QUIET);
+        text.draw(stage, x + 48, y + 176, "2   Type this address there:", 28, QUIET);
+        text.draw(stage, x + 92, y + 216, page.address.substr(0, page.address.find(':')), 48, ACCENT, true);
+        text.draw(stage, x + 48, y + 300, "3   And this code:", 28, QUIET);
+        text.draw(stage, x + 92, y + 340, page.code.substr(0, 3) + " " + page.code.substr(3), 52, GOLD, true);
+    }
+    const bool any = phone.paired();
+    text.draw(stage, x + 48, y + 440, page.joined ? "Connected. Now choose something on your phone." : any ? "A phone is connected already. You can add another." : "Waiting for your phone...", 30, page.joined ? GREEN : WHITE, true);
+    text.draw(stage, x + 48, y + 500, "It can only choose what plays, and only while DGG is open here.", 26, QUIET);
+    text.draw(stage, x + 48, y + 572, any ? "○ Close     △ Forget all phones" : "○ Close", 24, QUIET);
 }
 
 /** A small card in the corner, a notice, and the question to close. */

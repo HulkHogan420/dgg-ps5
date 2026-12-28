@@ -45,12 +45,14 @@ private:
     void refreshEmotes();
     void refreshPeople(Uint32 now);
     void refreshStreams();
+    void sentStream(Uint32 now);
+    void arrival(Uint32 now);
     void refreshOffers();
 #ifdef DIAG
     void diagnose(Uint32 now);
 #endif
 
-    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED, IGNORED, EMOTES, PEOPLE, PERSON, LIT };
+    enum Panel { NOTHING, QUALITY, WRITING, PHONE, MENU, STREAMS, PICKING, MENTIONS, TALKS, TALK, SETTINGS, VOTING, PINNED, IGNORED, EMOTES, PEOPLE, PERSON, LIT, REMOTE };
     // ---- buttons.cpp: opening panels and doing things
     void tell(const std::string& words);
     void spread();
@@ -117,6 +119,7 @@ private:
     void drawPinned(Canvas& stage, int wide);
     void drawVoting(Canvas& stage, int wide);
     void drawPhone(Canvas& stage, int wide);
+    void drawRemote(Canvas& stage, int wide);
     void drawNotices(Canvas& stage, int wide);
     int fitting(const std::string& words, int size, int room);
 
@@ -135,6 +138,8 @@ private:
     // Set by the phone's page on another thread.
     std::mutex freshLock;
     std::string freshKey;
+    /** What a phone asked to play, or without a name if nothing. */
+    Channel freshStream;
     std::atomic<int> loginNow{Chat::View::Out};
     Phone phone;
 #ifndef __PROSPERO__
@@ -173,7 +178,10 @@ private:
     std::vector<Channel> channels;
     std::shared_ptr<const Poll> poll;
     std::shared_ptr<const Message> pinned;
-    long long pollSecond = -1;
+    /** The last poll that was on, as chat sends it again after connecting again. */
+    std::string pollKnown;
+    long long pollEnds = 0, pollSecond = -1;
+    unsigned arrivalsKnown = 0;
     Uint32 loginSeen = 0;
     // Ignoring takes two presses.
     std::vector<std::string> ignored;
@@ -196,6 +204,8 @@ private:
     int crowdRows = 10;
     // A small card in the corner. [from] is who whispered, if that's what it is about.
     struct { std::string title, from; std::shared_ptr<const Message> message; Uint32 until = 0; } popup;
+    /** The title of the card that says Destiny is live. ◀ goes to him while it is there. */
+    static constexpr const char* LIVE_NOW = "Destiny is live   ◀  Watch";
     /** Whether the title and the question to close were on screen last time. */
     bool hadInfo = false, hadAsking = false;
     Uint32 began = 0;
