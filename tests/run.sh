@@ -26,7 +26,7 @@ one() {
 }
 
 names=("$@")
-if [ $# = 0 ]; then names=(away chat emotes features keyboard login private remote); fi
+if [ $# = 0 ]; then names=(away chat emotes features forward keyboard login private remote); fi
 result=0
 jobs=()
 # A few at a time, so a laptop stays usable. The two that open the phone's door can't do so at once.

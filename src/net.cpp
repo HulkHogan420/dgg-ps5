@@ -1,4 +1,4 @@
-// The log, loading pages, and the lasting connection to chat (a websocket). A certificate that can't be trusted ends the connection.
+// The log, loading pages, and the lasting connection to chat (a websocket). Everything goes over https with a checked certificate.
 #include <sstream>
 #include <fstream>
 #include <atomic>
@@ -60,6 +60,9 @@ static CURL* prepare(const std::string& url, CURL* used = nullptr) {
     if (used) curl_easy_reset(curl);
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_CAINFO, certificates.c_str());
+    // Only https, also for where a page forwards to.
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
     curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
