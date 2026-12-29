@@ -5,7 +5,7 @@
 // What the parts of the screen share: sizes, colours, buttons and small helpers.
 
 /** Raised with every release. GitHub's newest is compared with it. */
-static const char* const VERSION = "1.14";
+static const char* const VERSION = "1.15";
 
 static const int W = 1920, H = 1080, MOST_SIDE = 576;
 static const Colour BACK{0x0B, 0x0D, 0x12}, BAR{0x11, 0x14, 0x1C}, CARD{0x17, 0x1B, 0x25}, RAISED{0x22, 0x28, 0x36}, WHITE{0xE9, 0xED, 0xF5},
