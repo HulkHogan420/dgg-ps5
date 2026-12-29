@@ -38,6 +38,7 @@ void App::start(const std::string& assets, const char* channel) {
     chat.start();
     thumbs.start();
     emotes.start();
+    updates.start(folder, VERSION);
     phone.onKey = [&](const std::string& key) -> std::string {
         if (!Chat::plausible(key)) return "That doesn't look like a login key. Copy the whole key and nothing else.";
         std::lock_guard<std::mutex> hold(freshLock);
@@ -113,6 +114,7 @@ void App::stop() {
     phone.stop();
     emotes.stop();
     thumbs.stop();
+    updates.stop();
     streams.stop();
     chat.stop();
     last = nullptr;
@@ -135,6 +137,7 @@ void App::news(Uint32 now) {
     refreshStreams();
     sentStream(now);
     arrival(now);
+    announce(now);
     if (thumbs.version() != thumbsDrawn) { thumbsDrawn = thumbs.version(); if (panel == STREAMS) again = true; }
     if (poll && !poll->ended && Chat::clockNow() / 1000 != pollSecond) { pollSecond = Chat::clockNow() / 1000; again = columnAgain = true; }
     if (const bool was = show.live; streams.changed(showVersion, show)) {
@@ -339,6 +342,23 @@ void App::arrival(Uint32 now) {
         popup.message = about;
     }
     popup.until = now + 12000;
+    again = true;
+}
+
+/** Says once that there is a newer version. The menu goes on saying it. */
+void App::announce(Uint32 now) {
+    // Other cards are about something happening right now, so they go first.
+    if (!look.popups || popup.until || panel != NOTHING) return;
+    const std::string version = updates.untold();
+    if (version.empty()) return;
+    updates.told();
+    auto about = std::make_shared<Message>();
+    about->kind = Message::Notice;
+    about->text = "Get it at github.com/HulkHogan420/dgg-ps5";
+    popup.title = "DGG " + version + " is out";
+    popup.from.clear();
+    popup.message = about;
+    popup.until = now + 15000;
     again = true;
 }
 

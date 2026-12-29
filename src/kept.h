@@ -9,7 +9,7 @@
 std::string recall(const std::string& folder, const char* name);
 /** Nothing to keep means forgetting it. */
 bool keep(const std::string& folder, const char* name, const std::string& value);
-/** A list of ours, one on each line: "ignored" and "people" with names, "words", and "favorites" with emotes. */
+/** A list of ours, one on each line: "ignored" and "people" with names, "words", "favorites" with emotes, and "update". */
 std::vector<std::string> recallList(const std::string& folder, const char* list);
 bool keepList(const std::string& folder, const char* list, const std::vector<std::string>& names);
 

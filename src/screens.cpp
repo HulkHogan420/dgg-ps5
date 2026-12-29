@@ -180,6 +180,8 @@ void App::drawMenu(Canvas& stage, int wide, int high) {
         text.draw(stage, x + 48, at + (row - 50) / 2, items[size_t(i)].second, 30, i == choice ? BACK : WHITE, true);
     }
     text.draw(stage, x + 36, y + tall - 52, "✕ Choose     ○ Close", 24, QUIET);
+    const std::string newer = updates.newer(), about = newer.empty() ? std::string("DGG ") + VERSION : "DGG " + newer + " is out on GitHub";
+    text.draw(stage, x + 720 - 36 - text.width(about, 24, !newer.empty()), y + tall - 52, about, 24, newer.empty() ? QUIET : GOLD, !newer.empty());
 }
 
 void App::drawStreams(Canvas& stage, int wide) {

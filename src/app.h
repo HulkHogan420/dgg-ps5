@@ -18,6 +18,7 @@
 #include "streams.h"
 #include "text.h"
 #include "thumbs.h"
+#include "update.h"
 
 /**
  * The whole app once the screen is there: what it knows, what the buttons do and what is drawn.
@@ -47,6 +48,7 @@ private:
     void refreshStreams();
     void sentStream(Uint32 now);
     void arrival(Uint32 now);
+    void announce(Uint32 now);
     void refreshOffers();
 #ifdef DIAG
     void diagnose(Uint32 now);
@@ -135,6 +137,7 @@ private:
     Chat chat;
     Emotes emotes;
     Thumbs thumbs;
+    Updates updates;
     // Set by the phone's page on another thread.
     std::mutex freshLock;
     std::string freshKey;

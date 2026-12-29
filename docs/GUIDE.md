@@ -66,6 +66,8 @@ Emotes play for a moment, and again for as long as their message is chosen with 
 
 That, the chat's side, width and text size, and the pop-ups are in the menu under **Chat settings**. You can also hide messages marked NSFW or NSFL there, and have bad words starred out.
 
+**New versions:** about once a day, DGG asks GitHub for the newest version number. If there's a newer one, a pop-up says so once, and the bottom of the menu keeps saying it. Nothing is downloaded or installed by itself, and nothing about you is sent.
+
 Stars, highlights and settings are kept only on this PS5. The ones on destiny.gg are separate.
 
 ## The login key
@@ -95,6 +97,7 @@ All in `src`:
 | `phone` | The page for logging in, and streams sent from a phone |
 | `net`, `json` | The internet, and reading what sites answer |
 | `kept` | Settings and lists saved on the PS5 |
+| `update` | Finding out about newer versions |
 
 ## Building
 
